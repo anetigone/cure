@@ -5,12 +5,13 @@ from typing import Any
 from torch import nn
 
 from .dgunet import DGUNet
-from .minimal_cure import MinimalCURE
+from .minimal_cure import MinimalCURE, MinimalCUREDUN
 
 
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "dgunet": DGUNet,
     "minimal_cure": MinimalCURE,
+    "minimal_cure_dun": MinimalCUREDUN,
 }
 
 
@@ -31,4 +32,4 @@ def build_model(config: dict[str, Any]) -> nn.Module:
     return MODEL_REGISTRY[name](**args)
 
 
-__all__ = ["DGUNet", "MinimalCURE", "MODEL_REGISTRY", "build_model", "register_model"]
+__all__ = ["DGUNet", "MinimalCURE", "MinimalCUREDUN", "MODEL_REGISTRY", "build_model", "register_model"]

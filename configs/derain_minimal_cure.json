@@ -1,7 +1,7 @@
 {
   "seed": 42,
   "device": "auto",
-  "output_dir": "runs/derain_minimal_cure_dun_rain100l",
+  "output_dir": "runs/derain_minimal_cure_rain100l",
   "data": {
     "root": "data/Rain100L",
     "lq_dir": "lq",
@@ -19,7 +19,6 @@
       "d_dim": 16,
       "feat_dim": 32,
       "h_dim": 64,
-      "core_type": "dun",
       "return_dict": true
     }
   },

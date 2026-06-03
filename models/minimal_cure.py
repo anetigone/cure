@@ -10,10 +10,11 @@ import torch.nn.functional as F
 class ConvBlock(nn.Module):
     def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3):
         super().__init__()
+        padding = kernel_size // 2
         self.net = nn.Sequential(
-            nn.Conv2d(in_channels, out_channels, kernel_size, padding=kernel_size // 2),
+            nn.Conv2d(in_channels, out_channels, kernel_size, padding=padding),
             nn.GELU(),
-            nn.Conv2d(out_channels, out_channels, kernel_size, padding=kernel_size // 2),
+            nn.Conv2d(out_channels, out_channels, kernel_size, padding=padding),
         )
 
     def forward(self, x: Tensor) -> Tensor:
@@ -36,12 +37,19 @@ class DCField(nn.Module):
 
 
 class DegradEncoder(nn.Module):
-    def __init__(self, image_channels: int = 3, d_dim: int = 16):
+    def __init__(
+        self,
+        image_channels: int = 3,
+        d_dim: int = 16,
+        hidden_dim: int = 32,
+        kernel_size: int = 3,
+    ):
         super().__init__()
+        padding = kernel_size // 2
         self.net = nn.Sequential(
-            nn.Conv2d(image_channels, 32, 3, padding=1),
+            nn.Conv2d(image_channels, hidden_dim, kernel_size, padding=padding),
             nn.GELU(),
-            nn.Conv2d(32, d_dim, 3, padding=1),
+            nn.Conv2d(hidden_dim, d_dim, kernel_size, padding=padding),
         )
 
     def forward(self, y: Tensor) -> Tensor:
@@ -49,14 +57,22 @@ class DegradEncoder(nn.Module):
 
 
 class DegradUpdate(nn.Module):
-    def __init__(self, image_channels: int = 3, d_dim: int = 16):
+    def __init__(
+        self,
+        image_channels: int = 3,
+        d_dim: int = 16,
+        hidden_dim: int = 32,
+        kernel_size: int = 3,
+        init_gate: float = 0.1,
+    ):
         super().__init__()
+        padding = kernel_size // 2
         self.net = nn.Sequential(
-            nn.Conv2d(image_channels * 3 + d_dim, 32, 3, padding=1),
+            nn.Conv2d(image_channels * 3 + d_dim, hidden_dim, kernel_size, padding=padding),
             nn.GELU(),
-            nn.Conv2d(32, d_dim, 3, padding=1),
+            nn.Conv2d(hidden_dim, d_dim, kernel_size, padding=padding),
         )
-        self.gate = nn.Parameter(torch.tensor(0.1))
+        self.gate = nn.Parameter(torch.tensor(float(init_gate)))
 
     def forward(self, x_new: Tensor, x_old: Tensor, y: Tensor, d: Tensor) -> Tensor:
         inp = torch.cat([x_new, x_old, y, d], dim=1)
@@ -71,13 +87,22 @@ class ExpSSMBlock(nn.Module):
     stable for positive delta.
     """
 
-    def __init__(self, h_dim: int, u_dim: int, kernel_size: int = 1):
+    def __init__(
+        self,
+        h_dim: int,
+        u_dim: int,
+        kernel_size: int = 3,
+        param_expand: int = 2,
+        near_zero_eps: float = 1e-5,
+    ):
         super().__init__()
         padding = kernel_size // 2
+        param_dim = h_dim * param_expand
+        self.near_zero_eps = near_zero_eps
         self.psi = nn.Sequential(
-            nn.Conv2d(u_dim, h_dim * 2, kernel_size, padding=padding),
+            nn.Conv2d(u_dim, param_dim, kernel_size, padding=padding),
             nn.GELU(),
-            nn.Conv2d(h_dim * 2, h_dim * 4, kernel_size, padding=padding),
+            nn.Conv2d(param_dim, h_dim * 4, kernel_size, padding=padding),
         )
         self.delta_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
         self.b_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
@@ -91,7 +116,7 @@ class ExpSSMBlock(nn.Module):
         bu = self.b_proj(u)
 
         a_bar = torch.exp(delta * a_diag)
-        b_bar = torch.where(a_diag.abs() < 1e-5, delta, (a_bar - 1.0) / a_diag)
+        b_bar = torch.where(a_diag.abs() < self.near_zero_eps, delta, (a_bar - 1.0) / a_diag)
         h_next = a_bar * h + b_bar * bu
         y_out = c * h_next + d * self.d_proj(u)
         return h_next, y_out
@@ -105,16 +130,25 @@ class DUNUpdateBlock(nn.Module):
     on the current hidden state conditioned by the unfolding features.
     """
 
-    def __init__(self, h_dim: int, u_dim: int):
+    def __init__(
+        self,
+        h_dim: int,
+        u_dim: int,
+        hidden_dim: int | None = None,
+        kernel_size: int = 3,
+        init_step_scale: float = 0.1,
+    ):
         super().__init__()
+        hidden_dim = hidden_dim or h_dim
+        padding = kernel_size // 2
         self.net = nn.Sequential(
-            nn.Conv2d(h_dim + u_dim, h_dim, 3, padding=1),
+            nn.Conv2d(h_dim + u_dim, hidden_dim, kernel_size, padding=padding),
             nn.GELU(),
-            nn.Conv2d(h_dim, h_dim, 3, padding=1),
+            nn.Conv2d(hidden_dim, hidden_dim, kernel_size, padding=padding),
             nn.GELU(),
-            nn.Conv2d(h_dim, h_dim, 3, padding=1),
+            nn.Conv2d(hidden_dim, h_dim, kernel_size, padding=padding),
         )
-        self.step_scale = nn.Parameter(torch.tensor(0.1))
+        self.step_scale = nn.Parameter(torch.tensor(float(init_step_scale)))
 
     def forward(self, h: Tensor, u: Tensor) -> tuple[Tensor, Tensor]:
         update = self.net(torch.cat([h, u], dim=1))
@@ -125,32 +159,37 @@ class DUNUpdateBlock(nn.Module):
 class UnfoldingStep(nn.Module):
     def __init__(
         self,
+        core: nn.Module,
         image_channels: int = 3,
         d_dim: int = 16,
         feat_dim: int = 32,
         h_dim: int = 64,
-        core_type: str = "dun",
+        feature_kernel_size: int = 3,
+        out_hidden_dim: int = 32,
+        out_kernel_size: int = 3,
+        degrad_update_hidden_dim: int = 32,
+        degrad_update_kernel_size: int = 3,
+        degrad_update_init_gate: float = 0.1,
     ):
         super().__init__()
-        self.fx = ConvBlock(image_channels, feat_dim)
-        self.fy = ConvBlock(image_channels, feat_dim)
-        self.fg = ConvBlock(image_channels, feat_dim)
-        u_dim = feat_dim * 3 + d_dim
-        if core_type == "ssm":
-            self.core = ExpSSMBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=1)
-        elif core_type == "ssm_conv":
-            self.core = ExpSSMBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=3)
-        elif core_type == "dun":
-            self.core = DUNUpdateBlock(h_dim=h_dim, u_dim=u_dim)
-        else:
-            raise ValueError(f"Unknown minimal CURE core_type: {core_type}")
+        self.core = core
+        self.fx = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
+        self.fy = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
+        self.fg = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
+        out_padding = out_kernel_size // 2
         self.out_head = nn.Sequential(
-            nn.Conv2d(h_dim, 32, 3, padding=1),
+            nn.Conv2d(h_dim, out_hidden_dim, out_kernel_size, padding=out_padding),
             nn.GELU(),
-            nn.Conv2d(32, image_channels, 3, padding=1),
+            nn.Conv2d(out_hidden_dim, image_channels, out_kernel_size, padding=out_padding),
         )
         self.dc_field = DCField()
-        self.deg_update = DegradUpdate(image_channels=image_channels, d_dim=d_dim)
+        self.deg_update = DegradUpdate(
+            image_channels=image_channels,
+            d_dim=d_dim,
+            hidden_dim=degrad_update_hidden_dim,
+            kernel_size=degrad_update_kernel_size,
+            init_gate=degrad_update_init_gate,
+        )
 
     def forward(self, x: Tensor, y: Tensor, d: Tensor, h: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         g = self.dc_field(x, y, d)
@@ -162,37 +201,37 @@ class UnfoldingStep(nn.Module):
         return x_next, d_next, h_next, g
 
 
-class MinimalCURE(nn.Module):
+class _MinimalRestorationBase(nn.Module):
     def __init__(
         self,
+        steps: nn.ModuleList,
         stages: int = 3,
         image_channels: int = 3,
         d_dim: int = 16,
-        feat_dim: int = 32,
         h_dim: int = 64,
-        core_type: str = "dun",
+        encoder_hidden_dim: int = 32,
+        encoder_kernel_size: int = 3,
+        init_hidden_dim: int = 32,
+        init_kernel_size: int = 3,
         return_dict: bool = True,
     ):
         super().__init__()
         self.return_dict = return_dict
-        self.d_enc = DegradEncoder(image_channels=image_channels, d_dim=d_dim)
+        self.d_enc = DegradEncoder(
+            image_channels=image_channels,
+            d_dim=d_dim,
+            hidden_dim=encoder_hidden_dim,
+            kernel_size=encoder_kernel_size,
+        )
+        init_padding = init_kernel_size // 2
         self.h_init = nn.Sequential(
-            nn.Conv2d(image_channels, 32, 3, padding=1),
+            nn.Conv2d(image_channels, init_hidden_dim, init_kernel_size, padding=init_padding),
             nn.GELU(),
-            nn.Conv2d(32, h_dim, 3, padding=1),
+            nn.Conv2d(init_hidden_dim, h_dim, init_kernel_size, padding=init_padding),
         )
-        self.steps = nn.ModuleList(
-            [
-                UnfoldingStep(
-                    image_channels=image_channels,
-                    d_dim=d_dim,
-                    feat_dim=feat_dim,
-                    h_dim=h_dim,
-                    core_type=core_type,
-                )
-                for _ in range(stages)
-            ]
-        )
+        if len(steps) != stages:
+            raise ValueError(f"Expected {stages} steps, got {len(steps)}.")
+        self.steps = steps
 
     def forward(self, y: Tensor, return_traj: bool = False) -> Tensor | tuple[Tensor, list[Tensor]] | dict[str, Any]:
         x = y.clone()
@@ -211,6 +250,78 @@ class MinimalCURE(nn.Module):
         if return_traj:
             return x, trajectory
         return x
+
+
+class MinimalCURE(_MinimalRestorationBase):
+    """Minimal CURE using the exponential SSM update core."""
+
+    def __init__(
+        self,
+        stages: int = 3,
+        image_channels: int = 3,
+        d_dim: int = 16,
+        feat_dim: int = 32,
+        h_dim: int = 64,
+        ssm_kernel_size: int = 3,
+        return_dict: bool = True,
+    ):
+        u_dim = feat_dim * 3 + d_dim
+        steps = nn.ModuleList(
+            [
+                UnfoldingStep(
+                    core=ExpSSMBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=ssm_kernel_size),
+                    image_channels=image_channels,
+                    d_dim=d_dim,
+                    feat_dim=feat_dim,
+                    h_dim=h_dim,
+                )
+                for _ in range(stages)
+            ]
+        )
+        super().__init__(
+            steps=steps,
+            stages=stages,
+            image_channels=image_channels,
+            d_dim=d_dim,
+            h_dim=h_dim,
+            return_dict=return_dict,
+        )
+
+
+class MinimalCUREDUN(_MinimalRestorationBase):
+    """Minimal CURE ablation using a plain residual DUN update core."""
+
+    def __init__(
+        self,
+        stages: int = 3,
+        image_channels: int = 3,
+        d_dim: int = 16,
+        feat_dim: int = 32,
+        h_dim: int = 64,
+        dun_kernel_size: int = 3,
+        return_dict: bool = True,
+    ):
+        u_dim = feat_dim * 3 + d_dim
+        steps = nn.ModuleList(
+            [
+                UnfoldingStep(
+                    core=DUNUpdateBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=dun_kernel_size),
+                    image_channels=image_channels,
+                    d_dim=d_dim,
+                    feat_dim=feat_dim,
+                    h_dim=h_dim,
+                )
+                for _ in range(stages)
+            ]
+        )
+        super().__init__(
+            steps=steps,
+            stages=stages,
+            image_channels=image_channels,
+            d_dim=d_dim,
+            h_dim=h_dim,
+            return_dict=return_dict,
+        )
 
 
 def compute_loss(model: nn.Module, y: Tensor, gt: Tensor, lambda_step: float = 0.05) -> tuple[Tensor, dict[str, float]]:
