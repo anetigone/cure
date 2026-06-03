@@ -1,0 +1,591 @@
+                     All-In-One Image Restoration for Unknown Corruption
+
+              Boyun Li1 , Xiao Liu2 , Peng Hu1 , Zhongqin Wu2 , Jiancheng Lv1 , Xi Peng1∗
+                           1
+                             College of Computer Science, Sichuan University.
+                                         2
+                                           TAL Education, China.
+           {liboyun.gm, penghu.ml, pengx.gm}@gmail.com; {liuxiao15, wuzhongqin}@tal.com;
+                                                 lvjiancheng@scu.edu.cn
+
+
+
+                           Abstract
+
+   In this paper, we study a challenging problem in image
+restoration, namely, how to develop an all-in-one method
+that could recover images from a variety of unknown cor-
+ruption types and levels. To this end, we propose an All-in-
+one Image Restoration Network (AirNet) consisting of two
+neural modules, named Contrastive-Based Degraded En-
+coder (CBDE) and Degradation-Guided Restoration Net-
+work (DGRN). The major advantages of AirNet are two-
+fold. First, it is an all-in-one solution which could recover
+various degraded images in one network. Second, AirNet is
+free from the prior of the corruption types and levels, which
+just uses the observed corrupted image to perform infer-             Figure 1. Illustrations of our basic idea. As shown, most of the
+ence. These two advantages enable AirNet to enjoy bet-               existing multiple degradations methods handle each corruption by
+ter flexibility and higher economy in real world scenarios           sending the input into a specifically designed head and using the
+wherein the priors on the corruptions are hard to know and           output of the corresponding tail. Thus, they require the corruption
+the degradation will change with space and time. Exten-              information in advance to specify the corrected head and tail. Dif-
+                                                                     ferently, our all-in-one image restoration network (AirNet) is free
+sive experimental results show the proposed method outper-
+                                                                     from the prior of corruption types and levels, thus enjoying better
+forms 17 image restoration baselines on four challenging
+                                                                     flexibility and higher economy in real world scenarios.
+datasets. The code is available at https://github.
+com/XLearning-SCU/2022-CVPR-AirNet.
+                                                                     degradation) for selecting a competitive model because al-
+                                                                     most all existing approaches could handle a specific degra-
+1. Introduction                                                      dation only. Once the degradation type even corruption ratio
+                                                                     changed, the model would achieve undesirable performance
+   Single image restoration aims to generate a visually
+                                                                     due to the inconsistency between the real case and the prior
+pleasant high-quality image from a given degraded corre-
+                                                                     adopted for model construction or training. On the other
+spondence, e.g., noisy, rainy or hazy image. During past
+                                                                     hand, the degradation usually changes in complex environ-
+years, image restoration has been widely used in a number
+                                                                     ment, e.g., self-driving cars may suffer from the rainy and
+of real world applications, ranging from autopilot to medi-
+                                                                     hazy weather consecutively even simultaneously. In sum-
+cal imaging and surveillance.
+                                                                     mary, it is highly expected to develop an all-in-one method
+   Although promising results have been achieved in a
+                                                                     that is able to recover images from a variety of unknown1
+specific area, such as denosing [5, 27, 40, 53–55], deblur-
+                                                                     corruption types and levels, as shown in Figure 1. To the
+ring [12, 32–34], deraining [10, 11, 17, 46, 50, 52] and de-
+                                                                     best of our knowledge, such a unspecific image restoration
+hazing [1, 7, 9, 15, 19, 35, 37, 38], image restoration has en-
+countered the following obstacles in practice. On the one                 1 Noticed, in this paper, the “unknown” refers to unspecific rather than
+hand, it is necessary to know the correct corruption (i.e.,          unseen corruptions, and the “multiple degradations” refers to that a given
+                                                                     image only contain a degradation but the data set will contain multiple
+  ∗ Corresponding author                                             degradations.
+
+
+                                                                  17452
+problem has been barely touched so far.                               paper, namely, image restoration and contrastive learning.
+    To tackle the aforementioned problem, we propose All-
+in-one Image Restoration Network (AirNet) which consists              2.1. Image Restoration
+of two modules. To be specific, Contrastive-Based De-                     According to the focus of this paper, the existing image
+graded Encoder (CBDE) is designed to learn the degra-                 restoration methods could be classified into two families,
+dation representation by leveraging the consistency of the            i.e., image restoration for single (IRSD) and multiple degra-
+images with the same degradation and the inconsistency                dations (IRMD).
+existing into different degradations. Under the guid-                     Image Restoration for Single Degradation: IRSD
+ance of the degradation representations learned by CBDE,              aims to recover a clean image from the degraded obser-
+Degradation-Guided Restoration Network (DGRN) aims to                 vation which is corrupted by only a specific degradation
+restore the images with various degradations. Thanks to               type with a fixed corruption ratio. For instance, as one of
+the corporation of CBDE and DGRN, AirNet enjoys two                   pioneering deep denoising methods, DnCNN [53] cannot
+highly expected merits, i.e., i) it provides an all-in-one so-        handle the multi-degradation case even be failed when the
+lution to recover the images with different corruption types          noise ratio is unseen during training. Other image restora-
+and ratios; ii) it is free from the prior of the corruption type      tion tasks have also faced the similar challenge, such as de-
+and ratio. Notably, the referred all-in-one solution is differ-       bluring [2,12,29,32–34,36], deraining [10,17,24,42,46,49,
+ent from existing so-called unified image restoration meth-           50, 52], and dehazing [1, 15, 20, 25, 28, 35, 37, 38]. In recent,
+ods [3, 8, 23] in given aspects. On the one hand, the meth-           some works [13, 26, 39, 51] show certain generalizability to
+ods [3, 8, 23] have to specify the corruption type and ra-            different degradations. However, they need to train different
+tio, whereas our method does not. On the other hand, they             models for different degradations, which are not all-in-one
+usually treat multiple degradations as a multi-task learning          solutions as expected in practice.
+problem with multiple input and output heads, where each                  Image Restoration for Multiple Degradations: Re-
+input and output head corresponds to a predetermined cor-             cently, there are some works [3, 23] shift their attention
+ruption with a given corruption ratio. In contrast, AirNet is         to IRMD by adopting a multi-input and -output network
+a single pass network which does not differentiate different          structure. For example, Li et al. [23] proposed an all-
+corruption types and ratios, thus enjoying better flexibility         in-one model to handle multiple bad weather degradations
+and higher economy.                                                   (e.g. rain, fog and snow) and each degradation is specif-
+    To summarize, the contribution and novelty of this study          ically tackled by an encoder. Chen et al. [3] proposed a
+are as below:                                                         transformer-based image restoration method which handles
+  • As far as we know, AirNet could be one of the first               multiple-degradations by using an architecture of multi-
+    methods to recover images from multiple corruptions               heads and multi-tails. The most similar method with our
+    in an all-in-one fashion. As our method does not re-              approach may be [8]. However, the method still needs to
+    quire any degradation information for restoration in              know some priors of the input (e.g., noise ratio and JPEG
+    advance, it might be closer to the real world scenario.           quality) for parametrizing the network in a meta-learning
+                                                                      manner. To summarize, although the above methods have
+  • AirNet works in a dual manner, which contrastively                stepped towards IRMD, they still require the degradation
+    learns the degradation representation from the ob-                information in advance so that the input could be sent into
+    served images and then uses the learned degradation               the corrected head or the meta information could be gener-
+    representation to restore the clean image. It should              ated.
+    be pointed out that the success of contrastive learning
+    heavily relies on the construction of positive and neg-           2.2. Contrastive Learning
+    ative pairs. In this paper, we show a novel method that
+                                                                         Contrastive learning [4, 14, 41] is the state-of-the-art un-
+    is effective to capture the inherited characteristics of
+                                                                      supervised representation learning method, which aims at
+    multi-degradations.
+                                                                      maximizing the similarity between positive pairs while min-
+  • Without loss of generalizability, we conduct extensive            imizing that of negative pairs, where the positive and neg-
+    experiments to verify the effectiveness of AirNet in de-          ative pairs are obtained through data augmentations. In
+    noising, deraining and dehazing, comparing with 17                recent, some studies have shown the effectiveness of con-
+    baselines.                                                        trastive learning in image restorations [43, 47]. Notably, al-
+                                                                      though DASR [43] and our AirNet both leverage contrastive
+2. Related Works                                                      learning to capture the degradation information, they are re-
+                                                                      markably different in given aspects. First, the definition of
+  In this section, we will briefly review some recent devel-          positive and negative pairs is different. In fact, the success
+opments in the problem and the method concerned in this               of contrastive learning heavily relies on the construction of
+
+
+                                                                   127453
+Figure 2. Architecture of the proposed AirNet. (a) All-in-one Image Restoration Network (AirNet); (b) Contrastive-Based Degradation
+Encoder (CBDE); (c) Degradation-Guided Groups (DGG); (d)Degradation-Guided Module (DGM).
+
+
+positive and negative pairs which is thus the focus of a num-       y 0 = f (x) through AirNet. Mathematically,
+ber of works [4]. Second, the task is different. In brief,
+                                                                                                  T
+DASR is specifically designed for image super-resolution,                                     1X
+                                                                                     LRec =         |f (xi ) − yi |            (2)
+whereas AirNet is proposed to handle multi-degradation in                                     T i=1
+all-in-one manner. Third, despite the difference in the task,
+DASR needs specifying the image super-resolution scale,             where T is the number of x’s pixel, and i is the index of the
+whereas AirNet does not need any degradation parameters.            pixel.
+                                                                        Different from LRec , Lcl is the specific loss of CBDE,
+                                                                    which aims to learn representations for different degrada-
+3. The Proposed Method                                              tions while preserving their possible difference. More de-
+   In this section, we elaborate on the proposed method             tails will be presented in Section 3.2.
+which consists of Contrastive-Based Degradation Encoder             3.2. Contrastive-Based Degradation Encoder
+(CBDE, fC (·)) and Degradation-Guided Restoration Net-
+work (DGRN, fD (·)) as shown in Figure 2.                              The contrastive-based degradation encoder aims to ex-
+   For a given degraded image x, AirNet first feeds it into         tract the latent degradation representation z from the input
+fC (·) to learn the latent degradation representation z =           x. To enable AirNet tackle multiple unspecific degrada-
+fC (x). Then, x and z are further passed through fD (·) to          tions, z is expected to enjoy the following two properties.
+obtain the recovered image y 0 = fD (x, z). Without loss of            First, z should be adaptive to different degradations. In
+generalizability, we consider three popular degradations as         other words, for the inputs with different degradations, the
+a showcase in this paper, namely, noise, haze, and rain. In         corresponding z should be different even though the image
+the following, we will first introduce the overall loss func-       contents are the same. To this end, we leverage contrastive
+tion and then elaborate on the two subnetworks with the             learning to learn z by maximizing the consistency of two
+corresponding loss.                                                 inputs with the same degradation (i.e., positive samples),
+                                                                    while minimizing the consistency between different degra-
+3.1. The Objective Function                                         dations (i.e., negative samples). To be specific, for a degra-
+                                                                    dation representation q, k + and ki− are the corresponding
+   To remove the corruption from the observed image, we             positive and negative counterpart, respectively. Then, Lcl
+propose the following objective function:                           could be reformulated as,
+                                                                                               exp(q · k + /τ )
+                      L = LRec + Lcl ,                     (1)                   Lcl = − log PK             −
+                                                                                                                               (3)
+                                                                                              i=0 exp(q · ki /τ )
+
+where LRec is the reconstruction loss between the ground-           where τ is a temperature hyper-parameter per [14, 48] and
+truth y and the recovered clean image y 0 . The second loss         K denotes the number of negative samples.
+Lcl is the contrastive loss for CBDE.                                  In details, for a given input x, we randomly crop two
+   For a given degraded image x, LRec aims to minimize              patches from x, named xq and xk+ . As the degradations in
+the L1 -distance between y and the recovered clean image            the same image should be consistent, we treat xq and xk+ as
+
+
+                                                                 137454
+positive pairs. On the contrary, the patches from other im-         Mathematically,
+ages are treated as negative xk− w.r.t. xq . With the obtained
+                                                                           m,b,g
+pairs, we pass them through CBDE and get the correspond-                  FDGM   = Φm,b,g
+                                                                                    DGM (F
+                                                                                           m−1,b,g
+                                                                                                   , z)
+ing intermediate representation vq , vk+ and vk− which are                       = Φm,b,g  m−1,b,g
+                                                                                                   |z) + Φm,b,g   m−1,b,g
+                                                                                                                          |z),
+                                                                                    DCN (F                SF T (F
+further fed into a two-layer MLP to get q, k + and k − . To
+                                                                                                                             (4)
+learn a degradation space wherein the discrimination of dif-
+ferent degradations is preserved, Eq. 3 is used.
+                                                                    where Φm,b,g
+                                                                             DGM is the m-th DGM w.r.t. the b-th DGB of the g-
+    Thanks to our contrastive learning based solution, the          th DGG, and F m−1,b,g denotes the output of the (m − 1)-th
+learned degradation representation embraces the follow-             DGM w.r.t. b-th DGB of the g-th DGG. ΦDCN and ΦSF T
+ing advantage. To be exact, it does not rely a mathe-               are the DCN and SFT layer, respectively.
+matical model that explicitly defines the relationship be-              DGM is designed to achieve the following two goals. On
+tween the corrupted and clean images as existing meth-              the one hand, as different degradations should have different
+ods [1, 37]. Therefore, it avoids the knowledge on such             receptive fields, it is highly expected that the model could be
+a prior and its performance is irrelevant with the exact            adaptive to different degradations. To this end, DGM em-
+definition. Especially, our method is more competitive              ploys the deformable convolution (DCN) [56] which could
+when the relationship is always unknown or inexact due              dynamically adjust the receptive field based on the modu-
+to mixed multiple degradations or the degradation comes             lating offsets and masks. To be specific, given a deformable
+from nature, e.g., rain and haze. On the other hand, our            convolution kernel of K sampling locations, let wk and
+method unifies different degradations into the same sub-            pk ∈ {(−1, −1), (−1, 0), · · · , (1, 1)} denote the weight
+space while preserving their difference. In contrast, the           and the pre-defined offsets for the k-th location, then the
+existing single/multi-degradation methods learn represen-           DCN layer used in DGM as defined by:
+tations for different degradations from different subspaces,                                  K
+thus losing the comparability and relationship of degrada-                                    X
+                                                                    Φm,b,g
+                                                                     DCN (F
+                                                                            m−1,b,g
+                                                                                    |z) =           wk ·F m−1,b,g (p+pk +∆pk )·∆mk ,
+tions. For example, the Gaussian noise with corruption rate
+                                                                                              k=1
+of 0.1 and 0.2 should be close in the latent space, comparing                                                                 (5)
+with the haze corruptions. Clearly, our contrastive degra-          where F m−1,b,g (p) denotes the features at location p from
+dation representation could own such a property which is            the feature maps F m−1,b,g . ∆pk and ∆mk are the learnable
+crucial to handle the data with multiple degradations.              offset and modulation scalar for location k, respectively. In
+                                                                    our implementations, AirNet learns ∆pk and ∆mk using a
+   Second, z should preserve as much as possible space
+                                                                    convolution layer conv(·) whose input is the concatenation
+structure to favor image restoration. To this end, we adopt
+                                                                    of F m−1,b,g and z. Namely,
+the output of the first instead of last layer of CBDE as z. In
+other words, z is a tensor instead of vector and thus could                   (∆pk , ∆mk ) = conv(concat(F m−1,b,g , z)),      (6)
+preserve the contextual information. In addition, as z is with
+the same dimension of the input and the outputs of interme-         where concat(·) is the concatenation operator.
+diate layers, it is flexible to concat with other features and          On the other hand, as different degraded images have dif-
+compatible to existing neural networks such as DCN [6] and          ferent latent distributions, the proposed model is expected to
+SFT [44].                                                           narrow the distribution gap for stronger multi-degradations
+                                                                    restoration capability. To this end, DGM adopts SFT [44]
+                                                                    as a component to adjust the distributions of F based on z,
+3.3. Degradation-Guided Restoration Network                         i.e.,
+                                                                                      m,b,g      m,b,g   m−1,b,g
+                                                                                    FSF  T = ΦSF T (F            |z).          (7)
+   With z learned by the CBDE, DGRN is used to restore                 In details, the SFT layer aims to learn a mapping func-
+the clean image from the input with unknown degradation.            tion M that outputs a modulation parameters (γ and β) for a
+As shown in Fig. 2, DGRN builds up by five Degradation-             given z. Then, SFT conducts affine transformation by scal-
+Guided Groups (DGG) each of which further consists of               ing and shifting feature F m−1,b,g with (γ and β). Mathe-
+five Degradation-Guided Blocks (DGB). Within each DGB,              matically,
+two Degradation-Guided Modules (DGM) are adopted to                    m,b,g   m,b,g   m−1,b,g
+restore clean images under the guidance of z.                         FSF T = ΦSF T (F         |γ, β) = γ F m−1,b,g +β, (8)
+
+  As elaborated above, DGM is the basic module of                   where      denotes the element-wise multiplication, and
+DGRN, which consists of a Deformable Convolution                    (γ, β) = M(z). In our experiments, we implement M
+(DCN) layer and Spatial Feature Transform (SFT) layer.              using two convolution layers.
+
+
+                                                                 147455
+     Table 1. Quantitative results of image denoising on the BSD68 and Urban100 datasets. The best results are shown in boldface.
+                                             BSD68                                               Urban100
+      Method
+                           σ = 15            σ = 25            σ = 50           σ = 15            σ = 25            σ = 50
+      CBM3D [5]         33.50/0.9215      30.69/0.8672      27.36/0.7626     33.93/0.9408      31.36/0.9092      27.93/0.8404
+      DnCNN [53]        33.89/0.9290      31.23/0.8830      27.92/0.7896     32.98/0.9314      30.81/0.9015      27.59/0.8331
+      IRCNN [54]        33.87/0.9285      31.18/0.8824      27.88/0.7898     27.59/0.8331      31.20/0.9088      27.70/0.8396
+      FFDNet [55]       33.87/0.9290      31.21/0.8821      27.96/0.7887     33.83/0.9418      31.40/0.9120      28.05/0.8476
+      BRDNet [40]       34.10/0.9291      31.43/0.8847      28.16/0.7942     34.42/0.9462      31.99/0.9194      28.56/0.8577
+      AirNet            34.14/0.9356      31.48/0.8928      28.23/0.8057     34.40/0.9487      32.10/0.9240      28.88/0.8702
+
+
+
+
+Figure 3. Comparisons with the SOTA denoising methods on the BSD68 database. Some areas are highlighted in colored rectangles and
+zooming-in is recommended for a better visualization and comparisons.
+
+
+4. Experiments                                                        ing [40,53–55], the noisy images are generated by manually
+                                                                      adding white Gaussian noises to the clean images with three
+   In this section, we evaluate the proposed method on four           corruption levels, i.e., σ = 15, 25, 50. For image deraining,
+widely-used datasets by comparing with 17 baselines. In               we conduct experiments on Rain100L which consists of 200
+the following, we will first introduce the experimental set-          rainy-clean training pairs and 100 testing image pairs. For
+ting and then show the qualitative and quantitative results on        image dehazing, we conduct experiments on the RESIDE
+benchmarks. Finally, we will conduct some ablation studies            dataset [22] consisting of Outdoor Training Set (OTS) and
+to verify the effectiveness of our method.                            Synthetic Objective Testing Set (SOTS) which are used for
+                                                                      training and testing, respectively. In brief, OTS consists of
+4.1. Experimental Settings                                            72,135 outdoor hazy-clean image pairs and SOTS contains
+    In this section, we introduce the details of the used             500 outdoor hazy-clean image pairs.
+datasets, baselines, evaluation metrics, and implementa-                 Baselines: For comprehensive comparisons, we com-
+tions details.                                                        pare our method with five denoising methods, five derain-
+    Datasets: In our experiments, we use the following                ing methods, five dehazing methods, one image restoration
+six datasets for evaluations, i.e., BSD400, BSD68 [31],               method and one IRMD method. To be specific, the de-
+WED [30], and Urban100 for denoising; Rain100L [49]                   noising baselines contain CBM3D [5], DnCNN [53], IR-
+for deraining; and RESIDE [22] for dehazing. To be spe-               CNN [54], FFDNet [55] and BRDNet [40]. the derain-
+cific, BSD400 consists of 400 clean natural images and                ing baselines are DIDMDN [52], UMRL [50], SIRR [46],
+BSD68 includes 68 natural images. WED contains 4,744                  MSPFN [17], and LPNet [11]. The dehazing baselines are
+natural images collected from Internet, and Urban100 has              DehazeNet [1], MSCNN [37], AOD-Net [21], EPDN [35]
+100 clean images. For image denoising, we use the com-                and FDGAN [7]. The image restoration baseline is MPR-
+bination of BSD400 and WED as training set, and that of               Net [51]. The IRMD baseline is the Decouple Learning
+BSD68 and Urban100 as testing sets like [55]. By follow-              (DL) [8]. To comprehensive demonstrate the effectiveness
+
+
+                                                                  157456
+            Table 2. Quantitative results of image deraining on the Rain100L dataset. The best results are shown in boldface.
+               Metrics     DIDMDN [52]         UMRL [50]        SIRR [46]      MSPFN [17]        LPNet [11]     AirNet
+                PSNR             23.79             32.39           32.37           33.50            33.61         34.90
+                SSIM            0.7731            0.9210          0.9258          0.9480           0.9583        0.9660
+
+
+
+
+Figure 4. Comparisons of the SOTA derain methods on the Rain100L database. Some areas are highlighted in colored rectangles and
+zooming-in is recommended for a better visualization and comparisons.
+
+              Table 3. Quantitative results of image dehazing on the SOTS dataset. The best results are shown in boldface.
+             Metrics     DehazeNet [1]       MSCNN [37]        AODNet [21]        EPDN [35]       FDGAN [7]        AirNet
+              PSNR            22.46              22.06              20.29            22.57            23.15         23.18
+              SSIM           0.8514             0.9078             0.8765           0.8630           0.9207        0.9000
+
+
+of our method, two different settings are examined, i.e.,              of 400 × N and the patch size of 128, where N is number
+train AirNet on a specified degradation one-by-one (OBO)               of degradation types.
+and train AirNet on all degradations in an all-in-one fash-
+ion (AIO). In other words, AirNet under AIO is the model               4.2. Comparisons on Single Degradation
+trained on the collection of all the datasets that consists of             In this section, we show the quantitative and qualitative
+three corruptions (i.e., noise, rain, and haze) with different         results on three separated image restoration tasks, i.e., de-
+degradation levels (i.e., σ = 15, 25, 50).                             noising, deraining, and dehazing.
+    Evaluation metrics: Following [7, 11, 40], two popu-                   Denoising: Table 1 reports the results on BSD68 and
+lar metrics are used for quantitative comparisons, i.e., Peak          Urban100 comparing with five denoising methods under
+Signal-to-Noise Ratio (PSNR) [16] and Structure Similarity             the one-by-one setting. From the results, one could find
+(SSIM) [45]. Higher value of these metrics indicates better            that AirNet achieves the best result in almost all tests. Be-
+performance of the methods.                                            sides the dominance in quantitative evaluations, AirNet also
+    Training details: We conduct experiments in PyTorch                shows superiority in qualitative comparisons as shown in
+on NVIDIA GeForce RTX 2080Ti GPUs. To optimize Air-                    Figure 3. Due to space limitations, we leave more results in
+Net, we employ the ADAM optimizer [18] with the default                supplementary materials.
+{βi }2i=1 and set the maximal iteration number as 1,500. To                Deraining: From Table 2 and Figure 4, one could ob-
+warm up, we first train CBDE by the optimizing Lcl for                 serve that AirNet also remarkably outperforms all derain-
+100 iterations. Then, we train the whole network with L                ing baselines. For example, AirNet is 1.4 and 0.0074 higher
+for 1,400 iterations. The learning rate is initialized to 0.001        than the best method under the OBO setting in PSNR and
+and then decreased to 0.0001 after 60 epochs. After that,              SSIM, respectively.
+the learning rate is decreased to half after each 125 epochs.              Dehazing As shown in Table 3 and Figure 5, AirNet is
+In the experiments, we train our model with the batch size             slightly better than the best baseline in PSNR. More specif-
+
+
+                                                                   167457
+Figure 5. Comparisons of the SOTA dehaze methods on the SOTS database. Some areas are highlighted in colored rectangles and
+zooming-in is recommended for a better visualization and comparisons.
+
+                 Table 4. Performance comparisons on three challenging datasets. The best results are shown in boldface.
+                                                        Denoise                             Derain         Dehaze
+      Type           Method                                                                                                  Average
+                                  BSD68 (σ = 15)     BSD68 (σ = 25)     BSD68 (σ = 50)     Rain100L        SOTS
+                  BRDNet [40]       34.10/0.9291      31.43/0.8847        28.16/0.7942    33.15/0.9490   23.31/0.9116      30.30/0.8937
+                   LPNet [11]       32.31/0.9236      27.87/0.8674        25.71/0.7656    33.61/0.9583   21.43/0.8631      28.19/0.8756
+                  FDGAN [7]         31.11/0.9147      29.57/0.8770        27.12/0.7895    31.14/0.9422   23.15/0.9207      28.42/0.8888
+   One-By-One
+                  MPRNet [51]       34.01/0.9334      31.34/0.8892        28.10/0.8014    38.26/0.9816   28.21/0.9672      31.98/0.9146
+                     DL [8]         33.25/0.9225      30.38/0.8679        26.68/0.7415    33.94/0.9456   24.68/0.9243      29.79/0.8804
+                     AirNet         34.14/0.9356      31.48/0.8928        28.23/0.8057    34.90/0.9660   23.18/0.9000      30.38/0.9000
+                  BRDNet [40]       32.26/0.8977      29.76/0.8355        26.34/0.6934    27.42/0.8952   23.23/0.8952      27.80/0.8434
+                   LPNet [11]       26.47/0.7780      24.77/0.7477        21.26/0.5522    24.88/0.7837   20.84/0,8277      23.64/0.7379
+                  FDGAN [7]         30.25/0.9103      28.81/0.8682        26.43/0.7757    29.89/0.9329   24.71/0.9294      28.02/0.8833
+    All-In-One
+                  MPRNet [51]       33.54/0.9274      30.89/0.8797        27.56/0.7792    33.57/0.9542   25.28/0.9545      30.17/0.8990
+                     DL [8]         33.05/0.9140      30.41/0.8606        26.90/0.7401    32.62/0.9314   26.92/0.9314      29.98/0.8755
+                     AirNet         33.92/0.9329      31.26/0.8884        28.00/0.7974    34.90/0.9675   27.94/0.9615      31.20/0.9095
+
+
+
+ically, AirNet is 0.03 higher than FDGAN in PSNR. How-                  correct head and tail of the network could be specified.
+ever, the visual results show that AirNet could recover more
+details that are human favorable.                                       4.4. Results on Combined Degradations
+                                                                           In this section, we train AirNet with different combina-
+4.3. Comparisons on Multiple Degradations                               tions of multiple degradations to analyze how the perfor-
+    The most attractive point of AirNet is the capacity of              mance influenced by the corrupted dataset. As shown in
+handling different unknown degradations in an all-in-one                Table 5, more degradations will lead to more difficulties in
+framework. In this section, we conduct experiments to ver-              denoising, whereas the same conclusion cannot be derived
+ify the effectiveness of AirNet under such a settings. To this          from the deraining and dehazing tasks. Interesting, the de-
+end, we choose five IRSD methods (i.e., BRDNet [40], LP-                raining will be helpful to denoising, and the dehazing is
+Net [11], FDGAN [7] and MPRNet [51]) and one IRMD                       benefited from the combination of all degradations. More
+method (i.e., DL [8]) as baselines. For fair and extensive              empirical studies and theoretical analysis are expected in
+comparisons, We re-train these methods with the two afore-              the future.
+mentioned settings, i.e., One-By-One and All-In-One. As
+                                                                        4.5. Results on Spatially Variant Degradation
+shown in Table 4, one could observe that AirNet is superior
+to all the baselines in most cases. It should be pointed out                In this section, we carry out experiment to demonstrate
+that although DL could also handle multiple degradations,               the effectiveness of AirNet on spatially variant degradation,
+it needs to know the corruption types and levels so that the            i.e., different areas of the same image are with different cor-
+
+
+                                                                     177458
+Table 5. Ablation study on the combinations of degradations. In the table, “3” denotes the AirNet with the degradation, “−” indicates
+unavailable results, and the best results are shown in boldface.
+
+        Degradation                                        Denoise                                      Derain             Dehaze
+    Noise Rain Haze               BSD68 (σ = 15)        BSD68 (σ = 25)          BSD68 (σ = 50)         Rain100L            SOTS
+       3                           34.14/0.9355           31.49/0.8928           28.23/0.8058              -                   -
+               3                         -                      -                      -             34.90/0.9657              -
+                          3              -                      -                      -                   -             23.18/0.9000
+       3       3                   34.11/0.9352           31.46/0.8923           28.19/0.8042        38.31/0.9824              -
+       3                  3        33.97/0.9337           31.32/0.8891           28.06/0.7992              -             23.72/0.9375
+               3          3              -                      -                      -             32.50/0.9465        26.78/0.9577
+       3       3          3        33.92/0.9330           31.26/0.8881           28.01/0.7976        34.90/0.9675        27.94/0.9615
+
+                Table 6. Quantitative results on the spatially variant degradation. The best results are shown in boldface.
+        Method      CBM3D [5]          DnCNN [53]         IRCNN [54]       FFDNet [55]         BRDNet [40]      DL [8]        Ours
+           PSNR         25.09                23.83            22.78             22.71            27.26          26.10       31.42
+           SSIM         0.6457               0.5037           0.3883            0.3790           0.7410         0.7528     0.8922
+
+                        Table 7. Ablation study on BSD68 and Urban100. The best results are shown in boldface.
+             Dataset                             BSD68                                            Urban100
+            Noise Level         σ = 15           σ = 25          σ = 50            σ = 15          σ = 25          σ = 50
+             w.o. SFT         34.12/0.9354     31.47/0.8924    28.22/0.8051     34.37/0.9484     32.07/0.9234    28.84/0.8691
+             w.o. DCN         34.03/0.9342     31.36/0.8898    28.08/0.7985     34.21/0.9467     31.83/0.9197    28.49/0.8597
+               Ours           34.14/0.9355     31.49/0.8928    28.23/0.8058     34.40/0.9487     32.10/0.9241    28.88/0.8699
+
+
+
+
+ruption levels. To this end, we synthesize a degraded ver-                tive and quantitative comparisons.
+sion of BSD68 which is with spatially variant noises. In de-
+tail, we divide each clean image into four regions wherein
+the gaussian noises with σ ∈ {0, 15, 25, 50} are respec-                  6. Shortcomings and Broader Impact
+tively added. Table 6 shows that AirNet is also effective in
+                                                                             Although AirNet experimentally shows superiority in
+recovering the latent clean image under such an evaluation
+                                                                          three image restoration tasks and their combinations, it is
+protocol.
+                                                                          unclear how its performance with other corruptions such as
+4.6. Ablation Study                                                       blurring and snowing. In addition, it is also worthy to fur-
+                                                                          ther explore why different combined degradations lead to
+   To demonstrate the effectiveness of our network struc-                 different results w.r.t. the single task as illustrated in Sec-
+ture, we conduct an ablation study on the BSD68 by remov-                 tion 4.5. In a broader vision, although AirNet could be
+ing one of the DCN layer and the SFT layer. From Table 7,                 adaptive to different corruptions and avoid multiple mod-
+one could see that both the DCN layer and SFT layer are                   els of the same algorithm on different degradations, it still
+important to improve the performance of AirNet.                           needs a large amount of resources to optimize the method,
+                                                                          thus resulting in carbon emission and indirectly climate
+5. Conclusion                                                             warming.
+   In this paper, we proposed an all-in-one image restora-
+tion network (AirNet) which is free from the prior of cor-                Acknowledgments
+ruption type and level. Meanwhile, the method is an all-
+in-one solution to restore images from different corrup-                     This work was supported in part by the National Key
+tions, which is competitive to a variety of practical scenar-             R&D Program of China under Grant 2020AAA0104500;
+ios wherein the prior is hard to foreknow or the degradation              in part by NSFC under Grant U21B2040, U19A2081,
+might change with time and space. Extensive experimental                  61836006, and U19A2078; in part by the Fund of Sichuan
+results show that the superiority of AirNet in both qualita-              University Tomorrow Advancing Life.
+
+
+                                                                       187459
+References                                                                  puter Vision and Pattern Recognition, pages 3848–3856,
+                                                                            Long Beach, CA, June 2019. 1, 2
+ [1] Bolun Cai, Xiangmin Xu, Kui Jia, Chunmei Qing, and                [13] Yuanbiao Gou, Boyun Li, Zitao Liu, Songfan Yang, and Xi
+     Dacheng Tao. DehazeNet: An End-to-End System for Single                Peng. CLEARER: Multi-Scale Neural Architecture Search
+     Image Haze Removal. IEEE Transactions on Image Process-                for Image Restoration. In Neural Information Processing
+     ing, 25(11):5187–5198, Jan. 2016. 1, 2, 4, 5, 6                        Systems, pages 17129–17140, Online, Dec. 2020. 2
+ [2] Xiaochun Cao, Wenqi Ren, Wangmeng Zuo, Xiaojie Guo,               [14] Kaiming He, Haoqi Fan, Yuxin Wu, Saining Xie, and Ross
+     and Hassan Foroosh. Scene text deblurring using text-                  Girshick. Momentum Contrast for Unsupervised Visual Rep-
+     specific multiscale dictionaries. IEEE Transactions on Image           resentation Learning. In IEEE Conference on Computer
+     Processing, 24(4):1302–1314, 2015. 2                                   Vision and Pattern Recognition, pages 9726–9735, Online,
+ [3] Hanting Chen, Yunhe Wang, Tianyu Guo, Chang Xu, Yiping                 June 2020. 2, 3
+     Deng, Zhenhua Liu, Siwei Ma, Chunjing Xu, Chao Xu, and            [15] Kaiming He, Jian Sun, and Xiaoou Tang. Single Image Haze
+     Wen Gao. Pre-Trained Image Processing Transformer. In                  Removal Using Dark Channel Prior. In IEEE Conference
+     IEEE Conference on Computer Vision and Pattern Recogni-                on Computer Vision and Pattern Recognition, pages 1956–
+     tion, pages 12299–12310, Online, June 2021. 2                          1963, Miami, FL, June 2009. 1, 2
+ [4] Ting Chen, Simon Kornblith, Mohammad Norouzi, and Ge-             [16] Quan Huynh-Thu and Mohammed Ghanbari. Scope of valid-
+     offrey Hinton. A Simple Framework for Contrastive Learn-               ity of PSNR in image/video quality assessment. Electronics
+     ing of Visual Representations. In International Conference             letters, 44(13):800–801, 2008. 6
+     on Machine Learning, pages 1597–1607, Online, July 2020.          [17] Kui Jiang, Zhongyuan Wang, Peng Yi, Chen Chen, Baojin
+     2, 3                                                                   Huang, Yimin Luo, Jiayi Ma, and Junjun Jiang. Multi-Scale
+ [5] Kostadin Dabov, Alessandro Foi, Vladimir Katkovnik, and                Progressive Fusion Network for Single Image Deraining. In
+     Karen Egiazarian. Color Image Denoising via Sparse                     IEEE Conference on Computer Vision and Pattern Recogni-
+     3D Collaborative Filtering with Grouping Constraint in                 tion, pages 8346–8355, Online, June 2020. 1, 2, 5, 6
+     Luminance-Chrominance Space. In International Confer-             [18] Diederik      P    Kingma      and   Jimmy       Lei  Ba.
+     ence on Image Processing, pages 313–316, San Antonio,                  Adam: A Method for Stochastic Optimization. In In-
+     TX, Sept. 2007. 1, 5, 8                                                ternational Conference on Learning Representations, San
+ [6] Jifeng Dai, Haozhi Qi, Yuwen Xiong, Yi Li, Guodong                     Diego, CA, May 2015. 6
+     Zhang, Han Hu, and Yichen Wei. Deformable Convolutional           [19] Boyun Li, Yuanbiao Gou, Shuhang Gu, Jerry Zitao Liu,
+     Networks. In International Conference on Computer Vision,              Joey Tianyi Zhou, and Xi Peng. You Only Look Your-
+     pages 764–773, Venice, Italy, Oct. 2017. 4                             self: Unsupervised and Untrained Single Image Dehazing
+ [7] Yu Dong, Yihao Liu, He Zhang, Shifeng Chen, and Yu Qiao.               Neural Network. International Journal of Computer Vision,
+     FD-GAN: Generative Adversarial Networks with Fusion-                   129(5):1754–1767, May 2021. 1
+     discriminator for Single Image Dehazing . In AAAI Con-            [20] Boyun Li, Yuanbiao Gou, Jerry Zitao Liu, Hongyuan Zhu,
+     ference on Artificial Intelligence, pages 10729–10736, New             Joey Tianyi Zhou, and Xi Peng. Zero-Shot Image Dehaz-
+     York, NY, Jan. 2020. 1, 5, 6, 7                                        ing. IEEE Transactions on Image Processing, 29:8457–
+ [8] Qingnan Fan, Dongdong Chen, Lu Yuan, Gang Hua, Neng-                   8466, Aug. 2020. 2
+     hai Yu, and Baoquan Chen. A General Decoupled Learn-              [21] Boyi Li, Xiulian Peng, Zhangyang Wang, Jizheng Xu, and
+     ing Framework for Parameterized Image Operators. IEEE                  Dan Feng. AOD-Net: All-in-One Dehazing Network. In
+     Transactions on Pattern Analysis and Machine Intelligence,             International Conference on Computer Vision, pages 4780–
+     43(1):33–47, Jan. 2021. 2, 5, 7, 8                                     4788, Venice, Italy, Oct. 2017. 5, 6
+ [9] Xin Fan, Yi Wang, Xianxuan Tang, Renjie Gao, and Zhongx-          [22] Boyi Li, Wenqi Ren, Dengpan Fu, Dacheng Tao, Dan Feng,
+     uan Luo. Two-layer gaussian process regression with exam-              Wenjun Zeng, and Zhangyang Wang. Benchmarking Single
+     ple selection for image dehazing. IEEE Transactions on Cir-            Image Dehazing and Beyond. IEEE Transactions on Image
+     cuits and Systems for Video Technology, 27(12):2505–2517,              Processing, 28(1):492–505, Jan. 2019. 5
+     2016. 1                                                           [23] Ruoteng Li, Robby T Tan, and Loong-Fah Cheong. All in
+[10] Xueyang Fu, Jiabin Huang, Delu Zeng, Yue Huang, Xing-                  One Bad Weather Removal using Architectural Search. In
+     hao Ding, and John Paisley. Removing Rain from Single                  IEEE Conference on Computer Vision and Pattern Recogni-
+     Images via a Deep Detail Network. In IEEE Conference                   tion, pages 3175–3185, Online, June 2020. 2
+     on Computer Vision and Pattern Recognition, pages 1715–           [24] Xia Li, Jianlong Wu, Zhouchen Lin, Hong Liu, and Hong-
+     1723, Honolulu, HI, June 2017. IEEE. 1, 2                              bin Zha. Recurrent Squeeze-and-Excitation Context Aggre-
+[11] Xueyang Fu, Borong Liang, Yue Huang, Xinghao Ding, and                 gation Net for Single Image Deraining . In European Con-
+     John Paisley. Lightweight Pyramid Networks for Image De-               ference on Computer Vision, pages 262–277, Munich, Ger-
+     raining. IEEE Transactions on Neural Networks and Learn-               many, Sept. 2018. 2
+     ing Systems, 31(6):1794–1807, June 2020. 1, 5, 6, 7               [25] Yan Li, De Cheng, Jiande Sun, Dingwen Zhang, Nannan
+[12] Hongyun Gao, Xin Tao, Xiaoyong Shen, and Jiaya Jia. Dy-                Wang, and Xinbo Gao. Single Image Dehazing with An In-
+     namic Scene Deblurring with Parameter Selective Sharing                dependent Detail-Recovery Network. arXiv.org, Sept. 2021.
+     and Nested Skip Connections. In IEEE Conference on Com-                2
+
+
+                                                                    197460
+[26] Ding Liu, Bihan Wen, Yuchen Fan, Chen Change Loy, and             [38] Wenqi Ren, Lin Ma, Jiawei Pan, Xiaochun Cao, Wei Liu,
+     Thomas S Huang. Non-Local Recurrent Network for Im-                    and Ming-Hsuan Yang. Gated Fusion Network for Single
+     age Restoration. In Neural Information Processing Systems,             Image Dehazing. In IEEE Conference on Computer Vision
+     pages 1680–1689, Montréal, Canada, Dec. 2018. 2                       and Pattern Recognition, pages 3253–3261, Salt Lake City,
+[27] Jianzhao Liu, Jianxin Lin, Xin Li, Wei Zhou, Sen Liu, and              UT, June 2018. 1, 2
+     Zhibo Chen. LIRA: Lifelong Image Restoration from Un-             [39] Ying Tai, Jian Yang, Xiaoming Liu, and Chunyan Xu. Mem-
+     known Blended Distortions. In European Conference on                   Net: A Persistent Memory Network for Image Restora-
+     Computer Vision, pages 616–632, Online, Aug. 2020. 1                   tion. In International Conference on Computer Vision, pages
+[28] Risheng Liu, Xin Fan, Minjun Hou, Zhiying Jiang, Zhongx-               4549–4557, Venice, Italy, Oct. 2017. 2
+     uan Luo, and Lei Zhang. Learning Aggregated Transmis-             [40] Chunwei Tian, Yong Xu, and Wangmeng Zuo. Image de-
+     sion Propagation Networks for Haze Removal and Beyond.                 noising using deep CNN with batch renormalization. Neural
+     IEEE Transactions on Neural Networks and Learning Sys-                 Networks, 121:461–473, Jan. 2020. 1, 5, 6, 7, 8
+     tems, 30(10):2973–2986, Oct. 2019. 2                              [41] Aaron van den Oord, Yazhe Li, and Oriol Vinyals. Rep-
+[29] Risheng Liu, Yi He, Shichao Cheng, Xin Fan, and Zhongx-                resentation Learning with Contrastive Predictive Coding.
+     uan Luo. Learning collaborative generation correction mod-             arXiv.org, July 2018. 2
+     ules for blind image deblurring and beyond. In Proceedings        [42] Hong Wang, Qi Xie, Qian Zhao, and Deyu Meng. A Model-
+     of the 26th ACM international conference on Multimedia,                driven Deep Neural Network for Single Image Rain Re-
+     pages 1921–1929, 2018. 2                                               moval. In IEEE Conference on Computer Vision and Pattern
+[30] Kede Ma, Zhengfang Duanmu, Qingbo Wu, Zhou Wang,                       Recognition, pages 3100–3109, Online, June 2020. 2
+     Hongwei Yong, Hongliang Li, and Lei Zhang. Waterloo Ex-           [43] Longguang Wang, Yingqian Wang, Xiaoyu Dong, Qingyu
+     ploration Database: New Challenges for Image Quality As-               Xu, Jungang Yang, Wei An, and Yulan Guo. Unsuper-
+     sessment Models. IEEE Transactions on Image Processing,                vised Degradation Representation Learning for Blind Super-
+     26(2):1004–1016, Feb. 2017. 5                                          Resolution. In IEEE Conference on Computer Vision
+[31] David Martin, Charless Fowlkes, Doron Tal, and Jitendra                and Pattern Recognition, pages 10581–10590, Online, June
+     Malik. A Database of Human Segmented Natural Images and                2021. 2
+     its Application to Evaluating Segmentation Algorithms and         [44] Xintao Wang, Ke Yu, Chao Dong, and Chen Change Loy.
+     Measuring Ecological Statistics. In International Conference           Recovering Realistic Texture in Image Super-resolution by
+     on Computer Vision, pages 416–425, Vancouver, Canada,                  Deep Spatial Feature Transform. In IEEE Conference on
+     July 2001. 5                                                           Computer Vision and Pattern Recognition, pages 606–615,
+[32] Seungjun Nah, Tae Hyun Kim, and Kyoung Mu Lee. Deep                    Salt Lake City, UT, June 2018. 4
+     Multi-scale Convolutional Neural Network for Dynamic              [45] Zhou Wang, Alan C Bovik, Hamid R Sheikh, and Eero P Si-
+     Scene Deblurring. In IEEE Conference on Computer Vision                moncelli. Image quality assessment: from error visibility to
+     and Pattern Recognition, pages 257–265, Honolulu, HI, June             structural similarity. IEEE Transactions on Image Process-
+     2017. 1, 2                                                             ing, 13(4):600–612, 2004. 6
+[33] Jinshan Pan, Zhe Hu, Zhixun Su, and Ming-Hsuan Yang. De-          [46] Wei Wei, Deyu Meng, Qian Zhao, Zongben Xu, and Ying
+     blurring Text Images via L0-Regularized Intensity and Gra-             Wu. Semi-supervised Transfer Learning for Image Rain Re-
+     dient Prior. In IEEE Conference on Computer Vision and                 moval. In IEEE Conference on Computer Vision and Pattern
+     Pattern Recognition, pages 2901–2908, Columbus, OH, June               Recognition, pages 3877–3886, Long Beach, CA, June 2019.
+     2014. IEEE. 1, 2                                                       1, 2, 5, 6
+[34] Jinshan Pan, Deqing Sun, Hanspeter Pfister, and Ming-             [47] Haiyan Wu, Yanyun Qu, Shaohui Lin, Jian Zhou, Ruizhi
+     Hsuan Yang. Blind Image Deblurring Using Dark Channel                  Qiao, Zhizhong Zhang, Yuan Xie, and Lizhuang Ma. Con-
+     Prior. In IEEE Conference on Computer Vision and Pattern               trastive Learning for Compact Single Image Dehazing. In
+     Recognition, pages 1628–1636, Las Vegas, NV, June 2016.                IEEE Conference on Computer Vision and Pattern Recogni-
+     1, 2                                                                   tion, pages 10551–10560, Online, June 2021. 2
+[35] Yanyun Qu, Yizi Chen, Jingying Huang, and Yuan Xie. En-           [48] Zhirong Wu, Yuanjun Xiong, Stella X Yu, and Dahua Lin.
+     hanced Pix2pix Dehazing Network. In IEEE Conference                    Unsupervised Feature Learning via Non-Parametric Instance
+     on Computer Vision and Pattern Recognition, pages 8160–                Discrimination. In IEEE Conference on Computer Vision
+     8168, Long Beach, CA, June 2019. 1, 2, 5, 6                            and Pattern Recognition, pages 3733–3742, Salt Lake City,
+[36] Wenqi Ren, Xiaochun Cao, Jinshan Pan, Xiaojie Guo, Wang-               UT, June 2018. 3
+     meng Zuo, and Ming-Hsuan Yang. Image deblurring via en-           [49] Wenhan Yang, Robby T Tan, Jiashi Feng, Zongming Guo,
+     hanced low-rank prior. IEEE Transactions on Image Pro-                 Shuicheng Yan, and Jiaying Liu. Joint Rain Detection and
+     cessing, 25(7):3426–3437, 2016. 2                                      Removal from a Single Image with Contextualized Deep
+[37] Wenqi Ren, Si Liu, Hua Zhang, Jinshan Pan, Xiaochun Cao,               Networks. IEEE Transactions on Pattern Analysis and Ma-
+     and Ming-Hsuan Yang. Single Image Dehazing via Multi-                  chine Intelligence, 42(6):1377–1393, June 2020. 2, 5
+     Scale Convolutional Neural Networks. In European Confer-          [50] Rajeev Yasarla and Vishal M Patel. Uncertainty Guided
+     ence on Computer Vision, pages 154–169, Amsterdam, The                 Multi-Scale Residual Learning-using a Cycle Spinning CNN
+     Netherlands, Oct. 2016. 1, 2, 4, 5, 6                                  for Single Image De-Raining. In IEEE Conference on Com-
+
+
+                                                                    10
+                                                                    17461
+     puter Vision and Pattern Recognition, pages 8405–8414,
+     Long Beach, CA, June 2019. 1, 2, 5, 6
+[51] Syed Waqas Zamir, Aditya Arora, Salman Khan, Munawar
+     Hayat, Fahad Shahbaz Khan, Ming-Hsuan Yang, and Ling
+     Shao. Multi-Stage Progressive Image Restoration. In IEEE
+     Conference on Computer Vision and Pattern Recognition,
+     pages 14821–14831, Online, June 2021. 2, 5, 7
+[52] He Zhang and Vishal M Patel. Density-aware Single Image
+     De-raining using a Multi-stream Dense Network. In IEEE
+     Conference on Computer Vision and Pattern Recognition,
+     pages 695–704, Salt Lake City, UT, June 2018. 1, 2, 5, 6
+[53] Kai Zhang, Wangmeng Zuo, Yunjin Chen, Deyu Meng, and
+     Lei Zhang. Beyond a Gaussian Denoiser: Residual Learning
+     of Deep CNN for Image Denoising. IEEE Transactions on
+     Image Processing, 26(7):3142–3155, July 2017. 1, 2, 5, 8
+[54] Kai Zhang, Wangmeng Zuo, Shuhang Gu, and Lei Zhang.
+     Learning Deep CNN Denoiser Prior for Image Restoration.
+     In IEEE Conference on Computer Vision and Pattern Recog-
+     nition, pages 2808–2817, Honolulu, HI, July 2017. 1, 5, 8
+[55] Kai Zhang, Wangmeng Zuo, and Lei Zhang. FFDNet:
+     Toward a Fast and Flexible Solution for CNN based Im-
+     age Denoising. IEEE Transactions on Image Processing,
+     27(9):4608–4622, Sept. 2018. 1, 5, 8
+[56] Xizhou Zhu, Han Hu, Stephen Lin, and Jifeng Dai. De-
+     formable ConvNets v2: More Deformable, Better Results.
+     In IEEE Conference on Computer Vision and Pattern Recog-
+     nition, pages 9308–9316, Long Beach, CA, June 2019. 4
+
+
+
+
+                                                                 11
+                                                                 17462

@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+from typing import Any
+
+import torch
+from torch import Tensor, nn
+import torch.nn.functional as F
+
+
+LOSS_REGISTRY: dict[str, type[nn.Module]] = {}
+
+
+def register_loss(name: str):
+    def decorator(cls: type[nn.Module]) -> type[nn.Module]:
+        if name in LOSS_REGISTRY:
+            raise KeyError(f"Loss already registered: {name}")
+        LOSS_REGISTRY[name] = cls
+        return cls
+
+    return decorator
+
+
+def final_prediction(output: Tensor | list[Tensor] | tuple[Tensor, ...]) -> Tensor:
+    if isinstance(output, dict):
+        if "pred" not in output:
+            raise ValueError("Model output dict must include a 'pred' tensor.")
+        return output["pred"]
+    if isinstance(output, (list, tuple)):
+        if not output:
+            raise ValueError("Model returned an empty output sequence.")
+        return output[0]
+    return output
+
+
+@register_loss("l1")
+class L1Loss(nn.Module):
+    def forward(self, output: Tensor | list[Tensor], target: Tensor, batch: dict[str, Any] | None = None) -> Tensor:
+        return F.l1_loss(final_prediction(output), target)
+
+
+@register_loss("mse")
+class MSELoss(nn.Module):
+    def forward(self, output: Tensor | list[Tensor], target: Tensor, batch: dict[str, Any] | None = None) -> Tensor:
+        return F.mse_loss(final_prediction(output), target)
+
+
+@register_loss("charbonnier")
+class CharbonnierLoss(nn.Module):
+    def __init__(self, eps: float = 1e-3):
+        super().__init__()
+        self.eps = eps
+
+    def forward(self, output: Tensor | list[Tensor], target: Tensor, batch: dict[str, Any] | None = None) -> Tensor:
+        diff = final_prediction(output) - target
+        return torch.mean(torch.sqrt(diff * diff + self.eps * self.eps))
+
+
+@register_loss("multi_stage")
+class MultiStageLoss(nn.Module):
+    """Apply a base loss to every model output, with optional stage weights."""
+
+    def __init__(
+        self,
+        base: dict[str, Any] | None = None,
+        stage_weights: list[float] | None = None,
+    ):
+        super().__init__()
+        base = base or {"name": "charbonnier"}
+        self.base = build_loss(base)
+        self.stage_weights = stage_weights
+
+    def forward(self, output: Tensor | list[Tensor], target: Tensor, batch: dict[str, Any] | None = None) -> Tensor:
+        if not isinstance(output, (list, tuple)):
+            return self.base(output, target, batch)
+
+        weights = self.stage_weights or [1.0] * len(output)
+        if len(weights) != len(output):
+            raise ValueError(f"Expected {len(output)} stage weights, got {len(weights)}.")
+
+        total = target.new_tensor(0.0)
+        normalizer = float(sum(weights))
+        for weight, pred in zip(weights, output):
+            total = total + float(weight) * self.base(pred, target, batch)
+        return total / max(normalizer, 1e-12)
+
+
+@register_loss("continuous_unfolding")
+class ContinuousUnfoldingLoss(nn.Module):
+    """
+    Minimal objective from docs/method.md:
+    L_rec + lambda_step * L_step + lambda_dc_field * ||g||_1.
+
+    The implicit field term is intentionally weak; it keeps the smallest
+    prototype numerically tame without requiring an explicit A_d.
+    """
+
+    def __init__(
+        self,
+        lambda_step: float = 0.01,
+        lambda_dc_field: float = 0.0,
+        rec: dict[str, Any] | None = None,
+    ):
+        super().__init__()
+        self.lambda_step = lambda_step
+        self.lambda_dc_field = lambda_dc_field
+        self.rec = build_loss(rec or {"name": "charbonnier", "args": {"eps": 1e-3}})
+
+    def forward(self, output: Tensor | dict[str, Any], target: Tensor, batch: dict[str, Any] | None = None) -> Tensor:
+        pred = final_prediction(output)
+        total = self.rec(pred, target, batch)
+
+        if isinstance(output, dict):
+            trajectory = output.get("trajectory", [])
+            if self.lambda_step > 0.0 and len(trajectory) > 1:
+                step_terms = [
+                    F.l1_loss(cur, prev.detach())
+                    for prev, cur in zip(trajectory[:-1], trajectory[1:])
+                ]
+                total = total + self.lambda_step * torch.stack(step_terms).mean()
+
+            dc_fields = output.get("dc_fields", [])
+            if self.lambda_dc_field > 0.0 and dc_fields:
+                field_mag = torch.stack([field.abs().mean() for field in dc_fields]).mean()
+                total = total + self.lambda_dc_field * field_mag
+
+        return total
+
+
+def build_loss(config: dict[str, Any]) -> nn.Module:
+    name = config.get("name")
+    if not name:
+        raise ValueError("Loss config must include a 'name' field.")
+    if name not in LOSS_REGISTRY:
+        available = ", ".join(sorted(LOSS_REGISTRY))
+        raise KeyError(f"Unknown loss '{name}'. Available losses: {available}")
+    args = config.get("args", {})
+    return LOSS_REGISTRY[name](**args)
+
+
+__all__ = ["LOSS_REGISTRY", "build_loss", "final_prediction", "register_loss"]

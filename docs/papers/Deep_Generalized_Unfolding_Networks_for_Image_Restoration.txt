@@ -1,0 +1,906 @@
+                                                                                                                                                                                    2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)
+
+
+
+
+                                                                                                                                                                              Deep Generalized Unfolding Networks for Image Restoration
+
+                                                                                                                                                                                                       Chong Mou† , Qian Wang† , Jian Zhang†,‡
+                                                                                                                                                                                        †
+                                                                                                                                                                                            Peking University Shenzhen Graduate School, Shenzhen, China
+                                                                                                                                                                                                     ‡
+                                                                                                                                                                                                       Peng Cheng Laboratory, Shenzhen, China
+                                                                                                                                                                                 eechongm@gmail.com; lucywq1028@gmail.com; zhangjian.sz@pku.edu.cn
+2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) | 978-1-6654-6946-3/22/$31.00 ©2022 IEEE | DOI: 10.1109/CVPR52688.2022.01688
+
+
+
+
+                                                                                                                                                                                         Abstract
+
+                                                                                                                                                                Deep neural networks (DNN) have achieved great suc-
+                                                                                                                                                             cess in image restoration. However, most DNN methods are
+                                                                                                                                                             designed as a black box, lacking transparency and inter-
+                                                                                                                                                             pretability. Although some methods are proposed to com-
+                                                                                                                                                             bine traditional optimization algorithms with DNN, they
+                                                                                                                                                             usually demand pre-deﬁned degradation processes or hand-
+                                                                                                                                                             crafted assumptions, making it difﬁcult to deal with com-
+                                                                                                                                                             plex and real-world applications. In this paper, we propose
+                                                                                                                                                             a Deep Generalized Unfolding Network (DGUNet) for im-
+                                                                                                                                                             age restoration. Concretely, without loss of interpretability,
+                                                                                                                                                             we integrate a gradient estimation strategy into the gradi-
+                                                                                                                                                             ent descent step of the Proximal Gradient Descent (PGD)
+                                                                                                                                                             algorithm, driving it to deal with complex and real-world
+                                                                                                                                                             image degradation. In addition, we design inter-stage in-                    Figure 1. Real image denoising performance (y-axis) of our
+                                                                                                                                                             formation pathways across proximal mapping in different                      DGUNet and some recent denoisers (VDNet [75], GDANet [76],
+                                                                                                                                                             PGD iterations to rectify the intrinsic information loss in                  AINDNet [33], MIRNet [78], DeamNet [53], MPRNet [79]) under
+                                                                                                                                                             most deep unfolding networks (DUN) through a multi-scale                     different parameter capacities (x-axis) on DND [52] dataset.
+                                                                                                                                                             and spatial-adaptive way. By integrating the ﬂexible gradi-
+                                                                                                                                                                                                                                          to A, IR can be categorized into many subtasks, e.g., image
+                                                                                                                                                             ent descent and informative proximal mapping, we unfold
+                                                                                                                                                                                                                                          denoising, deblurring, deraining, compressive sensing. In
+                                                                                                                                                             the iterative PGD algorithm into a trainable DNN. Exten-
+                                                                                                                                                                                                                                          the past few decades, IR has been extensively studied, lead-
+                                                                                                                                                             sive experiments on various image restoration tasks demon-
+                                                                                                                                                                                                                                          ing to three main active research topics, i.e., model-based
+                                                                                                                                                             strate the superiority of our method in terms of state-of-the-
+                                                                                                                                                                                                                                          methods , deep learning methods , and hybrid methods.
+                                                                                                                                                             art performance, interpretability, and generalizability. The
+                                                                                                                                                                                                                                             Model-based methods (e.g., [7,12,17,25,32,56]) usually
+                                                                                                                                                             source code is available at github.com/MC-E/DGUNet.
+                                                                                                                                                                                                                                          formulate IR as a Bayesian problem, solving Eq. (1) under
+                                                                                                                                                                                                                                          a uniﬁed MAP (maximizing a posterior) framework:
+                                                                                                                                                             1. Introduction
+                                                                                                                                                                                                                                          x̂ = argmax logP (x|y) = argmax logP (y|x) + logP (x),
+                                                                                                                                                                Image restoration (IR) aims to recover the high-quality                            x                          x
+                                                                                                                                                             image x from its degraded measurement y. The degradation                                                                          (2)
+                                                                                                                                                             process is generally deﬁned as:                                              where logP (y|x) and logP (x) represent the data ﬁdelity
+                                                                                                                                                                                                                                          and regularization terms, respectively. The data ﬁdelity
+                                                                                                                                                                                       y = Ax + n,                              (1)       term is usually deﬁned as an 2 norm, expressing Eq. (2)
+                                                                                                                                                                                                                                          as the following energy function:
+                                                                                                                                                             where A is the degradation matrix, and n represents the ad-
+                                                                                                                                                                                                                                                                 1
+                                                                                                                                                             ditive noise. It is typically an ill-posed problem. According                           x̂ = argmin ||y − Ax||22 + λJ(x),         (3)
+                                                                                                                                                                                                                                                             x   2
+                                                                                                                                                                  This work was supported in part by Shenzhen Fundamental Research
+                                                                                                                                                                                                                                          where λ is a hyper-parameter to weight the regulariza-
+                                                                                                                                                             Program (No.GXWD20201231165807007-20200807164903001) and Na-
+                                                                                                                                                             tional Natural Science Foundation of China (61902009). (Corresponding        tion term J(x). The data ﬁdelity term guarantees the so-
+                                                                                                                                                             author: Jian Zhang.)                                                         lution accords with degradation. The regulation term al-
+
+
+                                                                                                                                                          978-1-6654-6946-3/22/$31.00 ©2022 IEEE                                      17378
+                                                                                                                                                          DOI 10.1109/CVPR52688.2022.01688
+                                                                                                                                                                   Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+leviates the ill-posed problem by enforcing desired prop-                  cases. We then design inter-stage information pathways to
+erty, which involves sophisticated priors, e.g., total varia-              compensate for the intrinsic information loss in DUN. To
+tion [49], sparse representation [15, 18, 42], low-rank [23],              summarize, this work has the following contributions:
+and self-similarity [7,12]. However, the representation abil-
+ity of handcrafted design is limited, leading to unstable re-                 • The iterative optimization step of PGD algorithm is
+sults, and they are usually time-consuming in inference.                        used to guide the mode design, leading to an end-to-
+                                                                                end trainable and also interpretable model (DGUNet).
+    Recently, deep-learning IR [13, 91–93] has achieved im-
+pressive success, as they can learn strong priors from large-                 • Our DGUNet presents a general CNN-based imple-
+scale datasets. Up to now, numerous function units have                         mentation of DUN by combining a gradient estimation
+been proposed. [62] proposed a memory strategy to broad-                        strategy into the PGD algorithm, enabling PGD to be
+cast useful information in different layers. [6, 24, 33, 75, 79]                easily applied to complex and real-world IR tasks.
+utilized hourglass-shaped architectures to explore multi-
+scale features. Some non-local methods [40, 45, 46] were                      • We design inter-stage information pathways in the
+proposed to enlarge the receptive ﬁeld. Although the                            DUN framework to broadcast multi-scale features in a
+promising performance and fast inference, the black box                         spatial-adaptive normalization way, which rectiﬁes the
+design makes it hard to analyze the role of different compo-                    intrinsic information loss in most DUN methods.
+nents, and performance gains are often attributed to stacking                 • Extensive experiments demonstrate that our method
+new modules at the price of increased model complexity.                         can solve general IR tasks with state-of-the-art perfor-
+    To combine interpretability and adaptivity, some hy-                        mance (including twelve synthetic and real-world test
+brid methods proposed integrating deep networks into clas-                      sets) and attractive complexity (see Fig. 1).
+sic optimization algorithms. For instance, deep plug-and-
+play (PNP) methods [44, 74, 89, 92, 94] integrated pre-                    2. Related Works
+trained CNN denoiser, as the prior, into iterative optimiza-
+tion frameworks for different IR tasks. Unfortunately, they                2.1. Model-based Image Restoration Methods
+usually suffer from time-consuming inference. Recently,                       As mentioned previously, model-based methods [85, 87,
+deep unfolding networks (DUN) [16, 53, 83, 88] proposed                    98, 99] usually solve IR in a Bayesian perspective, which is
+optimizing all parameters end-to-end, delivering better per-               formulated into a MAP optimization problem as Eq. (3),
+formance and faster inference. However, due to the inter-                  containing a data ﬁdelity term and a regularization term.
+pretable design, most of them require known degradation                    HQS [27], ADMM [5] and PGD [4] are commonly used
+processes to derive the solution. Nevertheless, the degra-                 optimization algorithms. These methods usually decoupled
+dation processes in real-world applications are complicated                the data ﬁdelity term and regularization term of the objec-
+and unassured with signal-dependent and spatially variant                  tive function, resulting in an iterative scheme consisting
+distribution. Thus, most DUN methods make handcrafted                      of alternately solving a data subproblem and a prior sub-
+degradation assumptions [16] or explicitly provide the net-                problem. For instance, [100] integrated Gaussian Mixture
+work with degradation factors [88] to deal with pre-deﬁned                 prior to HQS. In [28], Heide et al. used an alternative to
+image degradation problems. In addition, since traditional                 ADMM and HQS to decouple the data term and prior term.
+model-based methods output an image in each iteration, the                 [64] plugged class-speciﬁc Gaussian mixture denoiser into
+corresponding DUN has to adopt the input and output of                     ADMM to solve image deblurring and compressive sensing.
+each stage as an image. This inherent design inevitably re-
+sults in feature-to-image information distortion. Such infor-              2.2. Deep Learning Image Restoration Methods
+mation loss in DUN has little notice in existing works.                       Motivated by the great success of deep neural networks
+    To rectify the above issues and bridge the gap between                 (DNN), DNN-based methods have been widely used in low-
+model-based methods and deep learning methods, we pro-                     level image processing tasks. [13, 14] are early attempts at
+pose a deep generalized unfolding network (DGUNet). On                     applying convolutional neural networks (CNN) for IR. Sub-
+the one hand, our method has good interpretability as                      sequently, Zhang et al. proposed DnCNN [91], signiﬁcantly
+model-based methods by formulating the model design via                    improving the restoration performance by residual learn-
+a Proximal Gradient Descent (PGD) algorithm. On the                        ing. [62] proposed dense-connected memory block to col-
+other hand, similar to deep learning methods, our method                   lect useful information from preceding layers. [95, 96] pro-
+is trained end-to-end with an unhindered feature pathway                   posed stacking residual blocks (RB) without Batch Normal-
+and can be easily applied to complex and real-world appli-                 ization [30] to extend the network depth. In addition to esti-
+cations. To achieve this, we ﬁrst integrate a gradient es-                 mating the clean image with a ﬁxed scale, some hourglass-
+timation strategy to the gradient descent step of the PGD                  shaped networks [6,24,33,75,79] were proposed to explore
+algorithm to predict the gradient in degradation-unknown                   multi-scale feature maps for IR.
+
+
+                                                                     17379
+
+     Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+                                                      ͙                                           ͙
+                                6WDJH               ͙            )*'0          ,300             ͙            6WDJH.
+                                                                        6W    N
+                                                                        6WDJHN
+ &RUUXSWHG,PDJH                                                                                                                  5HVWRUDWLRQ5HVXOW
+                                                      ͙                                           ͙
+
+
+       'HJUDGDWLRQ                                                                             &RQY                     ൅                     &RQY
+        XQNQRZQ
+                                                                                                &RQY
+                      5%
+
+
+
+
+                                            5%
+                                                                                                                 ൅
+                                                                                                                                              5H/8
+                                                                                                &RQY       ൅
+
+
+
+
+                                                                 'RZQ
+                                                                 ,6))
+                                                                 &$%
+                                                                                                                                               &RQY
+
+
+
+
+                                                                                                                      8S
+                                                                                                                      5%
+                                                                  5%
+
+
+
+
+                                                                               ,6))
+                                                                               'RZQ
+
+
+
+
+                                                                                                               8S
+                                                                                                               5%
+                                                                                5%
+
+
+
+
+                                                                                      ,6))
+                                                                                      'RZQ
+
+
+
+
+                                                                                                       &RQY
+                                                                                      &RQY
+
+
+
+
+                                                                                                        8S
+                                                                                                        5%
+                                                                                       5%
+
+
+
+
+                                                                                                        8
+                                                                                                        5
+                                                                                      ,6
+                                                                                       5
+
+
+
+
+                                                                                                       &
+                                                                                      &
+       'HJUDGDWLRQ
+
+
+
+
+                                                                                      '
+         NQRZQ
+
+         )OH[LEOH*UDGLHQW'HVFHQW0RGXOH )*'0                          ,QIRUPDWLYH 3UR[LPDO 0DSSLQJ 0
+                                                                                                      0RGXOH ,300
+                                                                         ,QIRUPDWLYH3UR[LPDO0DSSLQJ0RGXOH                               5HVLGXDO
+                                                           6WDJHN                                                                         %ORFN 5%
+  8S   8SVDPSOLQJ     'RZQ   'RZQVDPSOLQJ        (OHPHQWZLVHPXOWLSOLFDWLRQ     (OHPHQWZLVHDGGLWLRQ    (OHPHQWZLVHVXEWUDFWLRQ         'RWSURGXFW
+
+Figure 2. Illustration of our proposed deep generalized unfolding network (DGUNet). We present the overall architecture in the ﬁrst row,
+mainly composed of several stages. Each stage corresponds to an iteration in the PGD algorithm. The second row presents the detailed
+design of each stage, containing a ﬂexible gradient descent module (FGDM) and an informative proximal mapping module (IPMM).
+
+2.3. Deep Unfolding Networks                                                    orate on our proposed DGUNet.
+    The main idea of deep unfolding networks (DUN) is that                      3.1. Traditional Proximal Gradient Descent
+conventional iterative optimization algorithms can be im-
+                                                                                   Technically, the PGD algorithm approximatively ex-
+plemented equivalently by a stack of recurrent DNN blocks.
+                                                                                presses Eq. (3) as an iterative convergence problem through
+Such correspondence was originally applied in deep plug-
+                                                                                the following iterative function:
+and-play (PNP) methods [44, 57, 74, 92, 94], which uti-
+lize trained denoiser to implicitly express the regularization                                   1
+                                                                                  x̂k = argmin ||x−(x̂k−1 − ρ∇g(x̂k−1 ))||22 + λJ(x),
+term J(x) as a denoising problem. Inspired by PNP, DUN                                      x    2
+methods are trained in an end-to-end manner by jointly op-                                                                                  (4)
+timizing trainable denoisers in speciﬁc tasks. For instance,                    where x̂k refers to the output of the k-th iteration, and g(·)
+[16] jointly optimized an UNet as the proximal mapping in                       represents the data ﬁdelity term in Eq. (3). ∇ is the differen-
+the ADMM [5] algorithm. Nevertheless, its network struc-                        tial operator, weighted by the step size ρ. Mathematically,
+ture is closely related to the handcrafted degradation as-                      the red part of the above function is a gradient descent op-
+sumptions to deal with pre-deﬁned image degradation. [88]                       eration, and the blue part can be solved by the proximal op-
+used a ResUNet to replace the proximal mapping in the                           erator proxλ,J . Thus, it leads to two subproblems, i.e., gra-
+HQS [27] algorithm. However, the degradation process is                         dient descent (Eq. (5a)) and proximal mapping (Eq. (5b)):
+also manually designed, and its network requires scale fac-
+tor, blur kernel, and noise level as additional inputs, caus-                                vk = x̂k−1 − ρA (Ax̂k−1 − y),                       (5a)
+ing the performance to depend largely on the accuracy of
+provided degradation factors. [60, 73, 83] solved compres-                                             x̂k = proxλ,J (vk ).                       (5b)
+sive sensing by PGD algorithm [4] with known degradation
+process. Moreover, most DUN methods are beset by infor-                         The PGD algorithm iteratively updates v and x̂ until con-
+                                                                                                                              k        k
+
+mation loss due to the feature-to-image transformation at                       vergence. ISTA [4] is a typical PGD-based algorithm in
+the end of each stage. Though the skip connections in [48]                      which the regulation term is deﬁned as an 1 norm, i.e.,
+beneﬁt the information transfer, its implementation remains                     J(x) = ||x||1 . Thus, the proximal mapping in ISTA is
+primitive, e.g., feature fusion is performed by concatenation                   derived as a soft thresholding function: proxλ,J (vk ) =
+on a single decoder layer of the proximal mapping module.                       sign(vk )max(0, |vk | − λ). However, the handcrafted 1
+                                                                                regulation has limited representation abilities, and its appli-
+                                                                                cation is restricted to a few degradation-known tasks (e.g.,
+3. Methodology
+                                                                                compressive sensing). Focusing on improving the tradi-
+   In this section, we ﬁrst brieﬂy review the traditional                       tional PGD algorithm, in this paper, we unfold it by deep
+Proximal Gradient Descent (PGD) algorithm and then elab-                        neural networks with robust and generalized design.
+
+
+                                                                         17380
+
+       Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+3.2. Proposed Deep Generalized Unfolding Network                                                                    (OHPHQWZLVH
+
+
+
+
+                                                                                          &RQY
+                                                                                                                    PXOWLSOLFDWLRQ
+    The whole network architecture of our proposed
+                                                                                                                    (OHPHQWZLVH
+DGUNet is presented in Fig. 2, which is an unfolding                                                                   DGGLWLRQ
+framework of the Proximal Gradient Descent (PGD) algo-
+
+
+
+
+                                                                                          &RQY
+rithm based on deep neural networks (DNN). Our DGUNet
+                                                                                                            &RQYĴ       &RQYǀ
+is composed of several repeated stages. Each stage con-
+tains a ﬂexible gradient descent module (FGDM) and an in-
+formative proximal mapping module (IPMM), correspond-
+ing to the gradient descent (Eq. (5a)) and proximal mapping
+(Eq. (5b)) in an iteration step of the PGD algorithm, respec-              Figure 3. Illustration of our inter-stage feature fusion module
+tively. The number of stages is set as seven by default, and               (ISFF) at the n-th scale in the k-th stage. The encoder and de-
+they share the same parameters except for the ﬁrst and last                coder features from the previous stage are fused to the current
+stages. To further improve the model performance, we also                  stage in a spatial-adaptive normalization manner.
+present a plus version, dubbed as DGUNet+ , in which all
+stages are parameter-independent.                                          k-th stage at the n-th scale. In order to switch scales in our
+    Flexible Gradient Descent Module. As illustrated in                    IPMM, we use 2 × 2 max-pooling with stride 2 for down-
+Eq. (5a), the gradient descent step is trivial when the degra-             sampling, and we use bilinear upsampling followed by a
+dation matrix A is known. However, A is unknown in some                    convolutional layer for upsampling. Similar to many com-
+degradation problems, making the gradient calculation (i.e.,               petitive denoisers, we add a global pathway from the input
+A (Ax̂k−1 − y)) intractable. In this context, we propose                  to the output, which encourages the network to bypass low-
+a ﬂexible gradient descent module (FGDM), shown in the                     frequency information. At the end of IPMM, we utilize the
+second row of Fig. 2. It has two model settings to deal with               supervised attention module (SAM) in [79] to extract clean
+the degradation known and unknown cases reasonably.                        features and then inject them into the next stage through
+    In the case of A is known, we directly use the accurate                subspace projection [11].
+A to calculate the gradient. To improve the robustness, we
+                                                                               Considering the intrinsic information loss in most DUN
+set the step size ρ as a trainable parameter in each stage,
+                                                                           methods, we design inter-stage information pathways at
+leading to the following gradient descent operation:
+                                                                           each scale to broadcast useful information from encoder
+            vk = x̂k−1 − ρk A (Ax̂k−1 − y).                      (6)      and decoder in different stages. For the illustration pur-
+                                                                           pose, we use different colored lines to distinguish encoder
+If A is unknown, instead of making task-speciﬁc assump-
+                                                                           and decoder information with different scales in Fig. 2. To
+tions for different degradation problems, we adopt a data-
+                                                                           fuse the inter-stage information, we design an inter-stage
+driven strategy to predict the gradient. Technically, we uti-
+                                                                           feature fusion submodule (ISFF) at each scale in the en-
+lize two independent residual blocks, dubbed as FA       k
+                                                           and
+                                                                          coder. Note that the inter-stage information can also be nat-
+FA , to simulate A and its transpose A in the k-th stage.
+   k
+                                                                           urally propagated to the decoder due to the skip-connections
+The gradient is calculated as FA  k
+                                     (FA (x̂
+                                        k     k−1
+                                                  ) − y). Thus
+                                                                           between encoder and decoder. The detailed architecture
+without loss of interpretability, the gradient descent in our
+                                                                           of our ISFF is presented in Fig. 3, which is inspired by
+proposed DGUNet can be deﬁned as the following function
+                                                                           [51, 66]. Concretely, at each scale, we transmit encoder
+in the degradation-unknown cases.
+                                                                           and decoder features from the previous stage to the current
+          vk = x̂k−1 − ρk FA
+                           k
+                              (FA (x̂
+                                 k     k−1
+                                           ) − y).                (7)      stage. They are ﬁrst embedded by two independent 1 × 1
+                                                                           convolutional layers and merged by the element-wise addi-
+   Informative Proximal Mapping Module. For the solu-                      tion. In the k-th stage, the fusion result at the n-th scale
+tion of Eq. (5b), it is known that, from a Bayesian perspec-               is represented as Hkn . It is used to compute two afﬁne pa-
+tive, it actually corresponds to a denoising problem [9, 74].              rameters {αkn , βnk } ∈ RC×H×W to transfer the interme-
+In this context, we design an informative proximal map-
+                                                                           diate output F̂kencn ∈ RC×H×W to an informative one
+ping module (IPMM), shown in the second row of Fig. 2.
+                                                                           Fkencn ∈ RC×H×W , where C, H, and W refer to the size
+Our IPMM is an hourglass-shaped architecture, consisting
+                                                                           of channel, height, and width, respectively. Mathematically,
+of an encoder and a decoder to utilize the multi-scale fea-
+                                                                           our proposed inter-stage feature fusion is deﬁned as the fol-
+ture maps. Speciﬁcally, our IPMM begins with a chan-
+                                                                           lowing feature representation:
+nel attention block (CAB) to extract shallow features. We
+employ the residual block (RB) without Batch Normaliza-                            ⎧
+tion [30] to extract features at three scales. Here, we utilize                    ⎪
+                                                                                   ⎨ Hn = Conv(Fencn ) + Conv(Fdecn )
+                                                                                      k−1             k−1             k−1
+
+Fkenc = {Fkencn }3n=1 and Fkdec = {Fkdecn }3n=1 to rep-                                                 n ), Convβ (Hn )
+                                                                                     αkn , βnk = Convα (Hk−1           k−1                     (8)
+                                                                                   ⎪
+                                                                                   ⎩                    
+resent the encoder and decoder features extracted from the                           Fkencn = F̂kencn αkn + βnk .
+
+
+                                                                     17381
+
+     Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+  Table 1. Quantitative results (PSNR and SSIM) of image deraining. The best and second-best scores are highlighted and underlined.
+                         Test100 [79]           Rain100H [71]      Rain100L [71]       Test2800 [79]         Test1200 [79]           Average
+ Method
+                      PSNR↑      SSIM↑        PSNR↑     SSIM↑    PSNR↑     SSIM↑     PSNR↑     SSIM↑       PSNR↑     SSIM↑      PSNR↑     SSIM↑
+ DerainNet [19]        22.77      0.810        14.92     0.592    27.03     0.884     24.31     0.861       23.38     0.835      22.48     0.796
+ SEMI [68]             22.35      0.788        16.56     0.486    25.03     0.842     24.43     0.782       26.05     0.822      22.88     0.744
+ DIDMDN [81]           22.56      0.818        17.35     0.524    25.23     0.741     28.13     0.867       29.65     0.901      24.58     0.770
+ UMRL [72]             24.41      0.829        26.01     0.832    29.18     0.923     29.97     0.905       30.55     0.910      28.02     0.880
+ RESCAN [38]           25.00      0.835        26.36     0.786    29.80     0.881     31.29     0.904       30.51     0.882      28.59     0.857
+ PreNet [54]           24.81      0.851        26.77     0.858    32.44     0.950     31.75     0.916       31.36     0.911      29.42     0.897
+ MSPFN [31]            27.50      0.876        28.66     0.860    32.40     0.933     32.82     0.930       32.39     0.916      30.75     0.903
+ MPRNet [79]           30.27      0.897        30.41     0.890    36.40     0.965     33.64     0.938       32.91     0.916      32.73     0.921
+ DGUNet (Ours)         30.32      0.899        30.66     0.891    37.42     0.969     33.68     0.938       33.23     0.920      33.06     0.923
+ DGUNet+ (Ours)        30.86      0.907        31.06     0.897    38.25     0.974     34.01     0.942       33.08     0.916      33.46     0.927
+
+
+   The above feature fusion process is a standard spatial-                 goal of the training is deﬁned as:
+adaptive normalization [51]. Unlike conditional normaliza-
+tion methods [30,65], αkn and βnk are not vectors but tensors                                             
+                                                                                                          K
+                                                                                                                    
+with spatial dimensions. In this way, while the encoder and                                    L(Ω) =       x − x̂k 2 ,                      (10)
+                                                                                                                           2
+decoder obtain multi-scale features, feature maps at each                                                 k=1
+scale can also have the reﬁned memory of previous stages
+with the well-preserved spatial information, leading to an                 where K refers to the total number of stages, and x̂k rep-
+informative proximal mapping. For the illustration purpose,                resents the restoration result from the k-th stage. Ω =
+we utilize Fk to represent the set of multi-scale encoder and              {ρk , FAk
+                                                                                     (·), FA
+                                                                                           k
+                                                                                             T (·), θ }k=1 is the set of trainable param-
+                                                                                                     k K
+
+decoder features, i.e., Fk = {Fkenc , Fkdec }. Finally, our                eters of our proposed DGUNet.
+IPMM expresses Eq. (5b) as:
+                                                                           4. Experiments
+                x̂ , F = proxθk (v , F
+                  k    k                  k     k−1
+                                                      ),          (9)
+                                                                              We apply our DGUNet to image deraining, deblurring,
+                                                                           denoising, and compressive sensing. For each application,
+where θ k denotes the parameters of IPMM in the k-the
+                                                                           we train and evaluate our DGUNet with standard bench-
+stage. In the light of the above discussion, we ﬁnally deﬁne
+                                                                           marks and commonly used settings. The comparison is con-
+the convergence process of our DGUNet in Algorithm 1.
+                                                                           ducted with several recent methods.
+
+ Algorithm 1: Proposed DGUNet                                              4.1. Training Details
+  Initialization:
+                                                                              Our DGUNet is trained in an end-to-end manner. For
+   (1) Initialize the iteration depth k=0 and ceiling K;
+                                                                           image denoising, image deraining, and image deblurring
+   (2) Initialize the input x̂0 = y;
+                                                                           tasks, we apply the same training strategy as MPRNet [79].
+   (3) Initialize the inter-stage feature F0 = N one;
+                                                                           Speciﬁcally, we use Adam optimizer [34], with the initial
+  while k < K do
+                                                                           learning rate being 2 × 10−4 . Considering the model depth,
+      if A is unknown then
+                                                                           we utilize the warming up strategy [26] to gradually im-
+           Update vk+1 by Eq. (6);
+                                                                           prove the learning rate. The network is trained on 256×256
+      else
+                                                                           image patches, randomly cropped from training images.
+           Update vk+1 by Eq. (7);
+                                                                           The batch size is set as 16 for 4 × 105 iterations. In im-
+      end
+                                                                           age compressive sensing, the network is trained on 32 × 32
+      Update x̂k+1 and Fk+1 by Eq. (9);                                    image patches, with the learning rate being 1 × 10−4 . The
+      k = k + 1;                                                           batch size is set as 128 for 200 epochs.
+  end
+                                                                              The model training is performed on 2 Nvidia Tesla V100
+  Output: [x̂1 , x̂2 , · · · , x̂K ]                                       GPUs and can be completed within three days. For evalua-
+                                                                           tion, we report standard metrics (PSNR and SSIM [67]).
+3.3. Loss Function Design                                                  4.2. Image Deraining Results
+   Without bells and whistles, we optimize our DGUNet                         For image deraining, the training data is the same as
+and DGUNet+ with the commonly used 2 loss function,                       MSPFN [31] and MPRNet [79]. Speciﬁcally, we use 11,200
+involving the output from all stages. Speciﬁcally, given the               clean-rain image pairs in Rain14000 [20], 1,800 image pairs
+degraded measurement y and the ground-truth image x, the                   in Rain1800 [71], 700 image pairs in Rain800 [82] and 12
+
+
+                                                                     17382
+
+     Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+             Rainy Image                      P SN R               22.88 dB            23.41 dB             23.86 dB             23.17 dB
+                                            Ground Truth             Rainy           DerainNet [19]         SEMI [68]          DIDMDN [81]
+
+
+
+
+     26.77 dB           25.50 dB              26.07 dB             25.13 dB              30.54 dB           32.25 dB            32.58 dB
+    UMRL [72]          RESCAN [38]           PreNet [54]          MSPFN [31]            MPRNet [79]       DGUNet (ours)       DGUNet+ (ours)
+ Figure 4. Visual comparison of image deraining. Our DGUNet and DGUNet+ generate more natural details while removing raindrops.
+
+image pairs in Rain12 [39] to train our model. For evalua-                 Table 2. Image deblurring results on GoPro [47] and HIDE [58].
+tion, ﬁve datasets, including Test2800 [20], Test1200 [81],                The best and second-best scores are highlighted and underlined.
+Test100 [82], Rain100H [71] and Rain100L [71] are uti-
+                                                                                                         GoPro [47]             HIDE [58]
+lized as the test sets. We compare our proposed DGUNet                         Method
+                                                                                                      PSNR↑     SSIM↑       PSNR↑     SSIM↑
+with eight competitive methods [19,31,38,54,68,72,79,81].                      Xu et al. [70]          21.00     0.741         -         -
+The quantitative comparison results are presented in Tab. 1.                   Hyun et al. [29]        23.64     0.824         -         -
+One can see that our DGUNet and DGUNet+ can outper-                            Whyte et al. [69]       24.60     0.846         -         -
+                                                                               Gong et al. [22]        26.40     0.863         -         -
+form other methods on all test sets. Concretely, there are                     DeblurGAN [36]          28.70     0.858       24.51     0.871
+1.85 dB, 0.65 dB, and 0.73 dB gains compared with the                          Nah et al. [47]         29.08     0.914       25.73     0.874
+recent MPRNet on Rain100L, Rain100H, and average of                            Zhang et al. [84]       29.19     0.931         -         -
+these ﬁve test sets, respectively. The visual comparison is                    DeblurGAN-v2 [37]       29.55     0.934       26.61     0.875
+                                                                               SRN [63]                30.26     0.934       28.36     0.915
+presented in Fig. 4, showing the better restoration result of                  Shen et al. [58]          -         -         28.89     0.930
+our DGUNet and DGUNet+ . Especially compared with                              Gao et al. [21]         30.90     0.935       29.11     0.913
+MSPFN and MPRNet, our method can remove inconspic-                             DBGAN [90]              31.10     0.942       28.94     0.915
+uous rain lines better and produce more visually satisfying                    MT-RNN [50]             31.15     0.945       29.15     0.918
+                                                                               DMPHN [80]              31.20     0.940       29.09     0.924
+results with vivid details.                                                    Suin et al. [61]        31.85     0.948       29.98     0.930
+                                                                               MPRNet [79]             32.66     0.959       30.96     0.939
+4.3. Image Deblurring Results                                                  DGUNet (Ours)           32.71     0.960       30.96     0.940
+                                                                               DGUNet+ (Ours)          33.17     0.963       31.40     0.944
+    For image deblurring, similar to [36, 55, 63, 79, 80], we
+train our model with 2, 103 image pairs from GoPro [47]
+dataset and evaluate each method on the test sets from Go-                 The visual comparison is shown in Fig. 5. Clearly, the
+Pro and HIDE [58], which contain 1, 111 and 2, 025 sam-                    results of our DGUNet and DGUNet+ have higher visual
+ples, respectively. Unlike pre-deﬁned blur kernels, these                  quality, especially in recovering complex textures.
+two datasets are generated in real scenes, involving real-
+world degradation factors such as camera response function                 4.4. Image Denoising Results
+and human-aware motion blur. We compare our method                            For this application, we train our DGUNet on the com-
+with several competitive works [50, 61, 80, 90] and the re-                monly used SIDD dataset [2], which contains 320 degraded-
+cent best algorithm MPRNet [79]. The quantitative evalua-                  clean image pairs corrupted by realistic noise with unknown
+tion is summarized in Tab. 2, presenting that our DGUNet                   distribution and noise levels. We evaluate each method on
+and DGUNet+ outperform other methods on these two test                     SIDD and DND [52] test sets. We compare our DGUNet
+sets. Speciﬁcally, our DGUNet+ outperforms MPRNet                          with several recent methods [10, 53, 76, 77, 79] and report
+with 0.51 dB and 0.44 dB on GoPro and HIDE test sets.                      the evaluation results (PSNR and SSIM) in Tab. 3. One
+
+
+                                                                     17383
+
+     Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+      PSNR            26.51 dB          29.46 dB          29.77 dB           29.71 dB          30.58 dB          30.67 dB           30.89 dB
+
+
+
+
+     PSNR            25.43 dB         32.87 dB           33.48 dB          32.88 dB           35.13 dB           35.37 dB          35.97 dB
+  Ground Truth      Blurry Image     Gao et al. [21]    DBGAN [90]        MT-RNN [50]        MPRNet [79]         DGUNet            DGUNet+
+   Figure 5. Visual comparison of image deblurring. Our method produces sharper results that are visually closer to the ground truth.
+
+
+
+
+      Noisy          RIDNet [3]        DANet [76]       CycleISP [77]     DeamNet [53]       MPRNet [79]         DGUNet            DGUNet+
+ Figure 6. Visual comparison of real image denoising. Our method can remove unknown noise better while retaining satisfying details.
+
+
+Table 3. Image denoising results on SIDD [2] and DND [52]. The             intensity noise to recover the actual texture and structures,
+best and second-best scores are highlighted and underlined.                e.g., the pattern of wood and the edge of letters.
+                            SIDD [2]             DND [52]
+    Method
+                        PSNR↑    SSIM↑       PSNR↑    SSIM↑                4.5. Compressive Sensing Results
+    DnCNN [91]           23.66    0.583       32.43    0.790
+    MLP [8]              24.71    0.641       34.23    0.833                  For this application, we choose the widely used BSD400
+    BM3D [12]            25.65    0.685       34.51    0.851               dataset [43] as the training data and evaluate each method
+    CBDNet [24]          30.78    0.801       38.06    0.942               on Set11 [35] and BSD68 [43] test sets. Same as [41,86,97],
+    RIDNet [3]           38.71    0.951       39.26    0.953               for a given set of CS ratios {1%, 4%, 10%, 25%, 50%}, we
+    AINDNet [33]         38.95    0.952       39.37    0.951
+    VDN [75]             39.28    0.956       39.38    0.952               jointly optimize the sampling matrix with the whole net-
+    SADNet [10]          39.46    0.957       39.59    0.952               work. Note that in the task of compressive sensing, the
+    DANet+ [76]          39.47    0.957       39.58    0.955               degradation matrix A is exactly known, i.e., the sampling
+    MIRNet [78]          39.72    0.959       39.88    0.956
+                                                                           matrix Φ. Thus, we directly use Φ to calculate the gradient.
+    CycleISP [77]        39.52    0.957       39.56    0.956
+    DeamNet [53]         39.43    0.956       39.70    0.953               The quantitative comparison is presented in Tab. 4. One can
+    MPRNet [79]          39.71    0.958       39.80    0.954               see that our DGUNet and DGUNet+ have obvious advan-
+    DGUNet (Ours)        39.88    0.959       40.04    0.956               tages over either classic methods [59, 83] and recent top-
+    DGUNet+ (Ours)       39.91    0.960       40.12    0.957               performing methods [41, 86, 97], and the margin becomes
+                                                                           more obvious at low CS ratios. For instance, there are 2 dB
+can see that our method achieves the best performance on                   gains compared with OPINENet+ [86] on the Set11 test set,
+both SIDD and DND test sets. Speciﬁcally, our DGUNet+                      with the CS ratio being 1%. An interesting ﬁnding is that
+outperforms MPRNet with 0.32 dB and 0.20 dB on DND                         DGUNet performs better than DGUNet+ in some cases.
+and SIDD test sets, respectively. The visual comparison is                 This is mainly because the training set is small and the large
+presented in Fig. 6, including two samples from DND (the                   model can not be fully optimized. The visual comparison is
+ﬁrst row) and SIDD (the second row) test sets. Clearly, our                presented in Fig. 7, showing that our method can recover
+method has good robustness to both high-intensity and low-                 more details and sharper edges than other methods.
+
+
+                                                                     17384
+
+     Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+      Table 4. Quantitative results of image compressive sensing. The best and second-best scores are highlighted and underlined.
+   Dataset    Ratio   ISTANet+ [83]      CSNet [59]       AdapRecon [41]     OPINENet+ [86]      AMPNet [97]        DGUNet         DGUNet+
+               1%      17.42/0.4029     19.87/0.4977       19.63/0.4848       20.15/0.5340       20.04/0.5132     22.09/0.6096    22.15/0.6114
+               4%      21.32/0.6037     23.93/0.7338       23.87/0.7279       25.69/0.7920       24.64/0.7527     26.84/0.8249    26.83/0.8230
+    Set11     10%      26.64/0.8087     27.59/0.8575       27.39/0.8521       29.81/0.8884       28.84/0.8765     31.07/0.9123    30.93/0.9088
+              25%      32.59/0.9254     31.70/0.9274       31.75/0.9257       34.86/0.9509       34.42/0.9513     36.11/0.9611    36.18/0.9616
+              50%      38.11/0.9707     37.19/0.9700       35.87/0.9625       40.17/0.9797       40.12/0.9818     41.22/0.9836    41.24/0.9837
+               1%      19.14/0.4158     21.91/0.4958       21.50/0.4825       22.11/0.5140       21.97/0.5086     22.65/0.5396    22.70/0.5406
+               4%      22.17/0.5486     24.63/0.6564       24.30/0.6491       25.00/0.6825       25.40/0.6985     25.55/0.7008    25.45/0.6987
+   BSD68      10%      25.32/0.7022     27.02/0.7864       26.72/0.7821       27.82/0.8045       27.41/0.8036     28.26/0.8193    28.14/0.8165
+              25%      29.36/0.8525     30.22/0.8918       30.10/0.8901       31.51/0.9061       31.56/0.9121     31.90/0.9155    31.98/0.9158
+              50%      34.04/0.9424     34.82/0.9590       33.60/0.9479       36.35/0.9660       36.64/0.9707     37.01/0.9714    37.04/0.9718
+
+
+
+
+     PSNR        23.51 dB      23.06 dB                   24.41 dB           24.73 dB      24.56 dB              26.13 dB          26.41 dB
+  Ground Truth ISTANet+ [83] AdapRecon [41]               CSNet [59]       OPINENet+ [86] AMPNet [97]            DGUNet            DGUNet+
+ Figure 7. Visual comparison of compressive sensing with the CS ratio being 10%. Our method can produce results with higher quality.
+
+Table 5. Ablation study of the number of stages and number of               sion in Tab. 5. We can ﬁnd that our ISFF has obvious gains,
+feature fusion scales in our method on Rain100H test set.
+                                                                            and the performance increases with the number of feature
+  Stages       9                 7                  5         3
+                                                                            fusion scales. Additionally, we study the effectiveness of
+  Scales       3        3        2        1         3         3             spatial-adaptive fusion by replacing it with the direct addi-
+  PSNR       31.27    31.06    30.87    30.68     30.43     29.67           tion, represented as “w/o SP” in Tab. 6. The performance
+                                                                            degradation demonstrates the positive effect of this design.
+ Table 6. Ablation study of different components in our method.                Gradient descent module. Although our proposed
+                                                                            DGUNet has good interpretability, the effect of such de-
+  Mode       DGUNet+       w/o FGDM        w/o SP      w/o ISFF             sign also needs to be discussed carefully. In the experiment,
+  PSNR        31.06          30.51         30.92        30.09
+                                                                            we remove the Flexible Gradient Descent Module (FGDM)
+                                                                            from our DGUNet+ , leading to an UNet-cascading struc-
+4.6. Ablation Study                                                         ture. This variant is represented as “w/o FGDM” in Tab. 6.
+                                                                            Compared with DGUNet+ , there are 0.55 dB degradations
+   We present the ablation study in Tab. 5 and Tab. 6 to
+                                                                            on the Rain100H. Thus, the result demonstrates that our in-
+investigate the number of stages, number of feature fu-
+                                                                            terpretable design also has performance gains.
+sion scales, and different components of our method. Ex-
+periments are conducted on image deraining and evaluated
+on Rain100H [71]. In order to highlight the performance                     5. Conclusion and Discussion
+changes, all modiﬁcations are made on our DGUNet+ .                            In this paper, we propose a deep generalized unfolding
+   Number of stages. In this part, we explore the gains                     network (DGUNet) for IR. We develop principles that aim
+brought by the number of stages, including 9, 7, 5, and 3                   to combine the merits of model-based methods and deep
+stages. From Tab. 5, we can ﬁnd that the performance in-                    learning methods. To this end, we unfold the PGD op-
+creases with the number of stages, demonstrating the effec-                 timization algorithm into a deep network and integrate a
+tiveness of the iterative network design. By making a trade-                gradient estimation strategy into the gradient descent step,
+off between performance and computational complexity, we                    enabling it to be easily applied to complex and real-world
+employ seven stages in our DGUNet and DGUNet+ .                             applications. To compensate for the intrinsic information
+   Inter-stage feature fusion. As mentioned previously, to                  loss in DUN, we design inter-stage feature pathways that
+rectify the weakness of transforming a multi-channel fea-                   work with multiple scales and spatial-adaptive normaliza-
+ture map back to an image at the end of each stage, we                      tion. Extensive experiments on numerous IR tasks (includ-
+introduce an inter-stage feature fusion module (ISFF). To                   ing twelve synthetic and real-world test sets) demonstrate
+demonstrate the effectiveness of ISFF, we remove it from                    the superiority of our method in terms of state-of-the-art
+our DGUNet+ , represented as “w/o ISFF” in Tab. 6, and                      performance, interpretability, and generalizability. Our fu-
+we study the performance gains of multi-scale feature fu-                   ture work will support DGUNet on MindSpore [1] platform.
+
+
+                                                                     17385
+
+     Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+References                                                                    works. IEEE Transactions on Pattern Analysis and Ma-
+                                                                              chine Intelligence, 38(2):295–307, 2015. 2
+ [1] Mindspore. https://www.mindspore.cn/, 2020. 8                       [15] Weisheng Dong, Xin Li, Lei Zhang, and Guangming Shi.
+ [2] Abdelrahman Abdelhamed, Stephen Lin, and Michael S                       Sparsity-based image denoising via dictionary learning and
+     Brown. A high-quality denoising dataset for smartphone                   structural clustering. In Proceedings of the IEEE Confer-
+     cameras. In Proceedings of the IEEE Conference on Com-                   ence on Computer Vision and Pattern Recognition (CVPR),
+     puter Vision and Pattern Recognition (CVPR), pages 1692–                 pages 457–464, 2011. 2
+     1700, 2018. 6, 7                                                    [16] Weisheng Dong, Peiyao Wang, Wotao Yin, Guangming
+ [3] Saeed Anwar and Nick Barnes. Real image denoising with                   Shi, Fangfang Wu, and Xiaotong Lu. Denoising prior
+     feature attention. In Proceedings of the IEEE International              driven deep neural network for image restoration. IEEE
+     Conference on Computer Vision (ICCV), pages 3155–3164,                   Transactions on Pattern Analysis and Machine Intelligence,
+     2019. 7                                                                  41(10):2305–2318, 2018. 2, 3
+ [4] Amir Beck and Marc Teboulle. A fast iterative shrinkage-            [17] Weisheng Dong, Lei Zhang, Guangming Shi, and Xi-
+     thresholding algorithm for linear inverse problems. SIAM                 aolin Wu. Image deblurring and super-resolution by adap-
+     Journal on Imaging Sciences, 2(1):183–202, 2009. 2, 3                    tive sparse domain selection and adaptive regularization.
+ [5] Stephen Boyd, Neal Parikh, and Eric Chu. Distributed op-                 IEEE Transactions on Image Processing, 20(7):1838–1857,
+     timization and statistical learning via the alternating direc-           2011. 1
+     tion method of multipliers. Now Publishers, 2011. 2, 3              [18] Michael Elad and Michal Aharon.           Image denoising
+ [6] Tim Brooks, Ben Mildenhall, Tianfan Xue, Jiawen Chen,                    via sparse and redundant representations over learned
+     Dillon Sharlet, and Jonathan T Barron. Unprocessing im-                  dictionaries. IEEE Transactions on Image Processing,
+     ages for learned raw denoising. In Proceedings of the IEEE               15(12):3736–3745, 2006. 2
+     Conference on Computer Vision and Pattern Recognition               [19] Xueyang Fu, Jiabin Huang, Xinghao Ding, Yinghao Liao,
+     (CVPR), pages 11036–11045, 2019. 2                                       and John Paisley. Clearing the skies: A deep network archi-
+ [7] Antoni Buades, Bartomeu Coll, and J-M Morel. A non-                      tecture for single-image rain removal. IEEE Transactions
+     local algorithm for image denoising. In Proceedings of the               on Image Processing, 26(6):2944–2956, 2017. 5, 6
+     IEEE Conference on Computer Vision and Pattern Recog-               [20] Xueyang Fu, Jiabin Huang, Delu Zeng, Yue Huang, Xing-
+     nition (CVPR), pages 60–65, 2005. 1, 2                                   hao Ding, and John Paisley. Removing rain from single
+ [8] Harold C Burger, Christian J Schuler, and Stefan Harmel-                 images via a deep detail network. In Proceedings of the
+     ing. Image denoising: Can plain neural networks compete                  IEEE Conference on Computer Vision and Pattern Recog-
+     with bm3d? In Proceedings of the IEEE Conference on                      nition (CVPR), pages 3855–3863, 2017. 5, 6
+     Computer Vision and Pattern Recognition (CVPR), pages               [21] Hongyun Gao, Xin Tao, Xiaoyong Shen, and Jiaya Jia. Dy-
+     2392–2399, 2012. 7                                                       namic scene deblurring with parameter selective sharing
+ [9] Stanley H Chan, Xiran Wang, and Omar A Elgendy. Plug-                    and nested skip connections. In Proceedings of the IEEE
+     and-play admm for image restoration: Fixed-point conver-                 Conference on Computer Vision and Pattern Recognition
+     gence and applications. IEEE Transactions on Computa-                    (CVPR), pages 3848–3856, 2019. 6, 7
+     tional Imaging, 3(1):84–98, 2016. 4                                 [22] Dong Gong, Jie Yang, Lingqiao Liu, Yanning Zhang, Ian
+[10] Meng Chang, Qi Li, Huajun Feng, and Zhihai Xu. Spatial-                  Reid, Chunhua Shen, Anton Van Den Hengel, and Qinfeng
+     adaptive network for single image denoising. In Pro-                     Shi. From motion blur to motion ﬂow: A deep learning
+     ceedings of the European Conference on Computer Vision                   solution for removing heterogeneous motion blur. In Pro-
+     (ECCV), pages 171–187, 2020. 6, 7                                        ceedings of the IEEE Conference on Computer Vision and
+[11] Shen Cheng, Yuzhi Wang, Haibin Huang, Donghao Liu,                       Pattern Recognition (CVPR), pages 2319–2328, 2017. 6
+     Haoqiang Fan, and Shuaicheng Liu. Nbnet: Noise basis                [23] Shuhang Gu, Lei Zhang, Wangmeng Zuo, and Xiangchu
+     learning for image denoising with subspace projection. In                Feng. Weighted nuclear norm minimization with appli-
+     Proceedings of the IEEE Conference on Computer Vision                    cation to image denoising. In Proceedings of the IEEE
+     and Pattern Recognition, pages 4896–4906, 2021. 4                        Conference on Computer Vision and Pattern Recognition
+[12] Kostadin Dabov, Alessandro Foi, Vladimir Katkovnik,                      (CVPR), pages 2862–2869, 2014. 2
+     and Karen Egiazarian. Image denoising by sparse 3-D                 [24] Shi Guo, Zifei Yan, Kai Zhang, Wangmeng Zuo, and Lei
+     transform-domain collaborative ﬁltering. IEEE Transac-                   Zhang. Toward convolutional blind denoising of real pho-
+     tions on Image Processing, 16(8):2080–2095, 2007. 1, 2,                  tographs. In Proceedings of the IEEE Conference on Com-
+     7                                                                        puter Vision and Pattern Recognition (CVPR), pages 1712–
+[13] Chao Dong, Yubin Deng, Chen Change Loy, and Xiaoou                       1722, 2019. 2, 7
+     Tang. Compression artifacts reduction by a deep convolu-            [25] Kaiming He, Jian Sun, and Xiaoou Tang. Single image haze
+     tional network. In Proceedings of the IEEE International                 removal using dark channel prior. IEEE Transactions on
+     Conference on Computer Vision (ICCV), pages 576–584,                     Pattern Analysis and Machine Intelligence, 33(12):2341–
+     2015. 2                                                                  2353, 2010. 1
+[14] Chao Dong, Chen Change Loy, Kaiming He, and Xiaoou                  [26] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun.
+     Tang. Image super-resolution using deep convolutional net-               Deep residual learning for image recognition. In Proceed-
+
+
+
+                                                                    17386
+
+    Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+     ings of the IEEE Conference on Computer Vision and Pat-                   European Conference on Computer Vision (ECCV), pages
+     tern Recognition (CVPR), pages 770–778, 2016. 5                           254–269, 2018. 5, 6
+[27] Ran He, Wei-Shi Zheng, Tieniu Tan, and Zhenan Sun. Half-             [39] Yu Li, Robby T Tan, Xiaojie Guo, Jiangbo Lu, and
+     quadratic-based iterative minimization for robust sparse                  Michael S Brown. Rain streak removal using layer priors.
+     representation. IEEE Transactions on Pattern Analysis and                 In Proceedings of the IEEE Conference on Computer Vision
+     Machine Intelligence, 36(2):261–275, 2013. 2, 3                           and Pattern Recognition (CVPR), pages 2736–2744, 2016.
+[28] Felix Heide, Markus Steinberger, Yun-Ta Tsai, Mushﬁqur                    6
+     Rouf, Dawid Pajak, Dikpal Reddy, Orazio Gallo, Jing Liu,             [40] Ding Liu, Bihan Wen, Yuchen Fan, Chen Change Loy, and
+     Wolfgang Heidrich, Karen Egiazarian, et al. Flexisp: A                    Thomas S Huang. Non-local recurrent network for image
+     ﬂexible camera image processing framework. ACM Trans-                     restoration. In Proceedings of the Advances in Neural Infor-
+     actions on Graphics (ToG), 33(6):1–13, 2014. 2                            mation Processing Systems (NeurIPS), pages 1673–1682,
+[29] Tae Hyun Kim, Byeongjoo Ahn, and Kyoung Mu Lee. Dy-                       2018. 2
+     namic scene deblurring. In Proceedings of the IEEE In-               [41] Suhas Lohit, Kuldeep Kulkarni, Ronan Kerviche, Pavan
+     ternational Conference on Computer Vision (ICCV), pages                   Turaga, and Amit Ashok. Convolutional neural networks
+     3160–3167, 2013. 6                                                        for noniterative reconstruction of compressively sensed
+[30] Sergey Ioffe and Christian Szegedy. Batch normalization:                  images. IEEE Transactions on Computational Imaging,
+     Accelerating deep network training by reducing internal co-               4(3):326–340, 2018. 7, 8
+     variate shift. In Proceedings of the International Confer-           [42] Julien Mairal, Michael Elad, and Guillermo Sapiro. Sparse
+     ence on Machine Learning (ICML), pages 448–456, 2015.                     representation for color image restoration. IEEE Transac-
+     2, 4, 5                                                                   tions on Image Processing, 17(1):53–69, 2007. 2
+[31] Kui Jiang, Zhongyuan Wang, Peng Yi, Chen Chen, Baojin                [43] David Martin, Charless Fowlkes, Doron Tal, and Jiten-
+     Huang, Yimin Luo, Jiayi Ma, and Junjun Jiang. Multi-scale                 dra Malik. A database of human segmented natural im-
+     progressive fusion network for single image deraining. In                 ages and its application to evaluating segmentation algo-
+     Proceedings of the IEEE Conference on Computer Vision                     rithms and measuring ecological statistics. In Proceedings
+     and Pattern Recognition (CVPR), pages 8346–8355, 2020.                    of the IEEE International Conference on Computer Vision
+     5, 6                                                                      (ICCV), pages 416–423, 2001. 7
+[32] Kwang In Kim and Younghee Kwon. Single-image super-
+                                                                          [44] Tim Meinhardt, Michael Moller, Caner Hazirbas, and
+     resolution using sparse regression and natural image prior.
+                                                                               Daniel Cremers. Learning proximal operators: Using de-
+     IEEE Transactions on Pattern Analysis and Machine Intel-
+                                                                               noising networks for regularizing inverse imaging prob-
+     ligence, 32(6):1127–1133, 2010. 1
+                                                                               lems. In Proceedings of the IEEE International Conference
+[33] Yoonsik Kim, Jae Woong Soh, Gu Yong Park, and Nam Ik
+                                                                               on Computer Vision (ICCV), pages 1781–1790, 2017. 2, 3
+     Cho. Transfer learning from synthetic to real-noise denois-
+                                                                          [45] Chong Mou, Jian Zhang, Xiaopeng Fan, Hangfan Liu, and
+     ing with adaptive instance normalization. In Proceedings
+                                                                               Ronggang Wang. Cola-net: Collaborative attention net-
+     of the IEEE Conference on Computer Vision and Pattern
+                                                                               work for image restoration. IEEE Transactions on Multi-
+     Recognition (CVPR), pages 3482–3492, 2020. 1, 2, 7
+                                                                               media, 2021. 2
+[34] Diederik P Kingma and Jimmy Ba. Adam: A method for
+     stochastic optimization. In Proceedings of the International         [46] Chong Mou, Jian Zhang, and Zhuoyuan Wu. Dynamic at-
+     Conference of Learning Representations (ICLR), 2015. 5                    tentive graph learning for image restoration. In Proceedings
+[35] Kuldeep Kulkarni, Suhas Lohit, Pavan Turaga, Ronan Ker-                   of the IEEE International Conference on Computer Vision
+     viche, and Amit Ashok. Reconnet: Non-iterative recon-                     (ICCV), pages 4328–4337, 2021. 2
+     struction of images from compressively sensed measure-               [47] Seungjun Nah, Tae Hyun Kim, and Kyoung Mu Lee. Deep
+     ments. In Proceedings of the IEEE Conference on Com-                      multi-scale convolutional neural network for dynamic scene
+     puter Vision and Pattern Recognition (CVPR), pages 449–                   deblurring. In Proceedings of the IEEE Conference on
+     458, 2016. 7                                                              Computer Vision and Pattern Recognition (CVPR), pages
+[36] Orest Kupyn, Volodymyr Budzan, Mykola Mykhailych,                         3883–3891, 2017. 6
+     Dmytro Mishkin, and Jiřı́ Matas. Deblurgan: Blind mo-               [48] Qian Ning, Weisheng Dong, Guangming Shi, Leida Li, and
+     tion deblurring using conditional adversarial networks. In                Xin Li. Accurate and lightweight image super-resolution
+     Proceedings of the IEEE Conference on Computer Vision                     with model-guided deep unfolding network. IEEE Jour-
+     and Pattern Recognition (CVPR), pages 8183–8192, 2018.                    nal of Selected Topics in Signal Processing, 15(2):240–252,
+     6                                                                         2020. 3
+[37] Orest Kupyn, Tetiana Martyniuk, Junru Wu, and                        [49] Stanley Osher, Martin Burger, Donald Goldfarb, Jinjun Xu,
+     Zhangyang Wang. Deblurgan-v2: Deblurring (orders-of-                      and Wotao Yin. An iterative regularization method for total
+     magnitude) faster and better. In Proceedings of the IEEE In-              variation-based image restoration. Multiscale Modeling &
+     ternational Conference on Computer Vision (ICCV), pages                   Simulation, 4(2):460–489, 2005. 2
+     8878–8887, 2019. 6                                                   [50] Dongwon Park, Dong Un Kang, Jisoo Kim, and Se Young
+[38] Xia Li, Jianlong Wu, Zhouchen Lin, Hong Liu, and Hong-                    Chun. Multi-temporal recurrent neural networks for pro-
+     bin Zha. Recurrent squeeze-and-excitation context aggre-                  gressive non-uniform single image deblurring with incre-
+     gation net for single image deraining. In Proceedings of the              mental temporal training. In Proceedings of the European
+
+
+
+                                                                    17387
+
+    Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+     Conference on Computer Vision (ECCV), pages 327–343,                      In Proceedings of the IEEE Conference on Computer Vision
+     2020. 6, 7                                                                and Pattern Recognition, pages 8174–8182, 2018. 6
+[51] Taesung Park, Ming-Yu Liu, Ting-Chun Wang, and Jun-                  [64] Afonso M Teodoro, José M Bioucas-Dias, and Mário AT
+     Yan Zhu. Semantic image synthesis with spatially-adaptive                 Figueiredo. Image restoration and reconstruction using
+     normalization. In Proceedings of the IEEE Conference on                   variable splitting and class-adapted image priors. In Pro-
+     Computer Vision and Pattern Recognition (CVPR), pages                     ceedings of the IEEE International Conference on Image
+     2337–2346, 2019. 4, 5                                                     Processing (ICIP), pages 3518–3522, 2016. 2
+[52] Tobias Plotz and Stefan Roth. Benchmarking denoising al-             [65] Dmitry Ulyanov, Andrea Vedaldi, and Victor Lempitsky.
+     gorithms with real photographs. In Proceedings of the IEEE                Improved texture networks: Maximizing quality and diver-
+     Conference on Computer Vision and Pattern Recognition                     sity in feed-forward stylization and texture synthesis. In
+     (CVPR), pages 1586–1595, 2017. 1, 6, 7                                    Proceedings of the IEEE Conference on Computer Vision
+[53] Chao Ren, Xiaohai He, Chuncheng Wang, and Zhibo Zhao.                     and Pattern Recognition, pages 6924–6932, 2017. 5
+     Adaptive consistency prior based deep network for image              [66] Xintao Wang, Ke Yu, Chao Dong, and Chen Change Loy.
+     denoising. In Proceedings of the IEEE Conference on Com-                  Recovering realistic texture in image super-resolution by
+     puter Vision and Pattern Recognition (CVPR), pages 8596–                  deep spatial feature transform. In Proceedings of the IEEE
+     8606, 2021. 1, 2, 6, 7                                                    conference on computer vision and pattern recognition
+[54] Dongwei Ren, Wangmeng Zuo, Qinghua Hu, Pengfei Zhu,                       (CVPR), pages 606–615, 2018. 4
+     and Deyu Meng. Progressive image deraining networks: A               [67] Zhou Wang, A.C. Bovik, H.R. Sheikh, and E.P. Simoncelli.
+     better and simpler baseline. In Proceedings of the IEEE                   Image quality assessment: from error visibility to struc-
+     Conference on Computer Vision and Pattern Recognition                     tural similarity. IEEE Transactions on Image Processing,
+     (CVPR), pages 3937–3946, 2019. 5, 6                                       13(4):600–612, 2004. 5
+[55] Jaesung Rim, Haeyun Lee, Jucheol Won, and Sunghyun                   [68] Wei Wei, Deyu Meng, Qian Zhao, Zongben Xu, and Ying
+     Cho. Real-world blur dataset for learning and benchmark-                  Wu. Semi-supervised transfer learning for image rain re-
+     ing deblurring algorithms. In Proceedings of the European                 moval. In Proceedings of the IEEE Conference on Com-
+     Conference on Computer Vision (ECCV), pages 184–201.                      puter Vision and Pattern Recognition (CVPR), pages 3877–
+     Springer, 2020. 6                                                         3886, 2019. 5, 6
+[56] Leonid I Rudin, Stanley Osher, and Emad Fatemi. Nonlin-              [69] Oliver Whyte, Josef Sivic, Andrew Zisserman, and Jean
+     ear total variation based noise removal algorithms. Physica               Ponce. Non-uniform deblurring for shaken images. Inter-
+     D: Nonlinear Phenomena, 60(1-4):259–268, 1992. 1                          national Journal of Computer Vision, 98(2):168–186, 2012.
+[57] Ernest Ryu, Jialin Liu, Sicheng Wang, Xiaohan Chen,                       6
+     Zhangyang Wang, and Wotao Yin. Plug-and-play methods                 [70] Li Xu, Shicheng Zheng, and Jiaya Jia. Unnatural l0 sparse
+     provably converge with properly trained denoisers. In Inter-              representation for natural image deblurring. In Proceedings
+     national Conference on Machine Learning (ICML), pages                     of the IEEE Conference on Computer Vision and Pattern
+     5546–5557, 2019. 3                                                        Recognition (CVPR), pages 1107–1114, 2013. 6
+[58] Ziyi Shen, Wenguan Wang, Xiankai Lu, Jianbing Shen,                  [71] Wenhan Yang, Robby T Tan, Jiashi Feng, Jiaying Liu,
+     Haibin Ling, Tingfa Xu, and Ling Shao. Human-aware mo-                    Zongming Guo, and Shuicheng Yan. Deep joint rain de-
+     tion deblurring. In Proceedings of the IEEE International                 tection and removal from a single image. In Proceedings
+     Conference on Computer Vision (ICCV), pages 5572–5581,                    of the IEEE Conference on Computer Vision and Pattern
+     2019. 6                                                                   Recognition (CVPR), pages 1357–1366, 2017. 5, 6, 8
+[59] Wuzhen Shi, Feng Jiang, Shengping Zhang, and Debin                   [72] Rajeev Yasarla and Vishal M Patel. Uncertainty guided
+     Zhao. Deep networks for compressed image sensing. In                      multi-scale residual learning-using a cycle spinning cnn
+     Proceedings of the 2017 IEEE International Conference on                  for single image de-raining. In Proceedings of the IEEE
+     Multimedia and Expo (ICME), pages 877–882, 2017. 7, 8                     Conference on Computer Vision and Pattern Recognition
+[60] Jiechong Song, Bin Chen, and Jian Zhang. Memory-                          (CVPR), pages 8405–8414, 2019. 5, 6
+     augmented deep unfolding network for compressive sens-               [73] Di You, Jian Zhang, Jingfen Xie, Bin Chen, and Siwei Ma.
+     ing. In Proceedings of the ACM International Conference                   COAST: Controllable arbitrary-sampling network for com-
+     on Multimedia, pages 4249–4258, 2021. 3                                   pressive sensing. IEEE Transactions on Image Processing,
+[61] Maitreya Suin, Kuldeep Purohit, and AN Rajagopalan.                       30:6066–6080, 2021. 3
+     Spatially-attentive patch-hierarchical network for adaptive          [74] Xin Yuan, Yang Liu, Jinli Suo, and Qionghai Dai. Plug-
+     motion deblurring. In Proceedings of the IEEE Confer-                     and-play algorithms for large-scale snapshot compressive
+     ence on Computer Vision and Pattern Recognition (CVPR),                   imaging. In Proceedings of the IEEE Conference on Com-
+     pages 3606–3615, 2020. 6                                                  puter Vision and Pattern Recognition (CVPR), pages 1447–
+[62] Ying Tai, Jian Yang, Xiaoming Liu, and Chunyan Xu.                        1457, 2020. 2, 3, 4
+     MemNet: A persistent memory network for image restora-               [75] Zongsheng Yue, Hongwei Yong, Qian Zhao, Deyu Meng,
+     tion. In Proceedings of the IEEE International Conference                 and Lei Zhang. Variational denoising network: Toward
+     on Computer Vision (ICCV), pages 4539–4547, 2017. 2                       blind noise modeling and removal. In Proceedings of
+[63] Xin Tao, Hongyun Gao, Xiaoyong Shen, Jue Wang, and Ji-                    the Advances in Neural Information Processing Systems
+     aya Jia. Scale-recurrent network for deep image deblurring.               (NeurIPS), pages 1688–1699, 2019. 1, 2, 7
+
+
+
+                                                                    17388
+
+    Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
+[76] Zongsheng Yue, Qian Zhao, Lei Zhang, and Deyu Meng.                  [88] Kai Zhang, Luc Van Gool, and Radu Timofte. Deep un-
+     Dual adversarial network: Toward real-world noise re-                     folding network for image super-resolution. In Proceedings
+     moval and noise generation. In Proceedings of the Euro-                   of the IEEE Conference on Computer Vision and Pattern
+     pean Conference on Computer Vision (ECCV), pages 41–                      Recognition (CVPR), pages 3217–3226, 2020. 2, 3
+     58. Springer, 2020. 1, 6, 7                                          [89] Kai Zhang, Yawei Li, Wangmeng Zuo, Lei Zhang, Luc
+[77] Syed Waqas Zamir, Aditya Arora, Salman Khan, Munawar                      Van Gool, and Radu Timofte. Plug-and-play image restora-
+     Hayat, Fahad Shahbaz Khan, Ming-Hsuan Yang, and Ling                      tion with deep denoiser prior. IEEE Transactions on Pattern
+     Shao. Cycleisp: Real image restoration via improved data                  Analysis and Machine Intelligence, 2021. 2
+     synthesis. In Proceedings of the IEEE Conference on Com-             [90] Kaihao Zhang, Wenhan Luo, Yiran Zhong, Lin Ma, Bjorn
+     puter Vision and Pattern Recognition (CVPR), pages 2696–                  Stenger, Wei Liu, and Hongdong Li. Deblurring by real-
+     2705, 2020. 6, 7                                                          istic blurring. In Proceedings of the IEEE Conference on
+[78] Syed Waqas Zamir, Aditya Arora, Salman Khan, Munawar                      Computer Vision and Pattern Recognition (CVPR), pages
+     Hayat, Fahad Shahbaz Khan, Ming-Hsuan Yang, and Ling                      2737–2746, 2020. 6, 7
+     Shao. Learning enriched features for real image restoration          [91] Kai Zhang, Wangmeng Zuo, Yunjin Chen, Deyu Meng, and
+     and enhancement. In Proceedings of the European Confer-                   Lei Zhang. Beyond a Gaussian denoiser: Residual learning
+     ence on Computer Vision (ECCV), pages 492–511, 2020. 1,                   of deep CNN for image denoising. IEEE Transactions on
+     7                                                                         Image Processing, 26(7):3142–3155, 2017. 2, 7
+[79] Syed Waqas Zamir, Aditya Arora, Salman Khan, Munawar                 [92] Kai Zhang, Wangmeng Zuo, Shuhang Gu, and Lei Zhang.
+     Hayat, Fahad Shahbaz Khan, Ming-Hsuan Yang, and Ling                      Learning deep cnn denoiser prior for image restoration. In
+     Shao. Multi-stage progressive image restoration. In Pro-                  Proceedings of the IEEE Conference on Computer Vision
+     ceedings of the IEEE Conference on Computer Vision and                    and Pattern Recognition, pages 3929–3938, 2017. 2, 3
+     Pattern Recognition (CVPR), pages 14821–14831, 2021. 1,
+                                                                          [93] Kai Zhang, Wangmeng Zuo, and Lei Zhang. FFDNet:
+     2, 4, 5, 6, 7
+                                                                               toward a fast and ﬂexible solution for CNN-based im-
+[80] Hongguang Zhang, Yuchao Dai, Hongdong Li, and Piotr
+                                                                               age denoising. IEEE Transactions on Image Processing,
+     Koniusz. Deep stacked hierarchical multi-patch network
+                                                                               27(9):4608–4622, 2018. 2
+     for image deblurring. In Proceedings of the IEEE Confer-
+                                                                          [94] Kai Zhang, Wangmeng Zuo, and Lei Zhang. Deep plug-
+     ence on Computer Vision and Pattern Recognition (CVPR),
+                                                                               and-play super-resolution for arbitrary blur kernels. In Pro-
+     pages 5978–5986, 2019. 6
+                                                                               ceedings of the IEEE Conference on Computer Vision and
+[81] He Zhang and Vishal M Patel. Density-aware single im-
+                                                                               Pattern Recognition (CVPR), pages 1671–1681, 2019. 2, 3
+     age de-raining using a multi-stream dense network. In Pro-
+                                                                          [95] Yulun Zhang, , Kunpeng Li, Bineng Zhong, and Yun Fu.
+     ceedings of the IEEE Conference on Computer Vision and
+                                                                               Residual non-local attention networks for image restora-
+     Pattern Recognition (CVPR), pages 695–704, 2018. 5, 6
+                                                                               tion. In Proceedings of the International Conference on
+[82] He Zhang, Vishwanath Sindagi, and Vishal M Patel. Image
+                                                                               Learning Representations (ICLR), pages 1–18, 2019. 2
+     de-raining using a conditional generative adversarial net-
+     work. IEEE Transactions on Circuits and Systems for Video            [96] Yulun Zhang, Kunpeng Li, Kai Li, Lichen Wang, Bineng
+     Technology, 30(11):3943–3956, 2019. 5, 6                                  Zhong, and Yun Fu. Image super-resolution using very deep
+[83] Jian Zhang and Bernard Ghanem. Ista-net: Interpretable                    residual channel attention networks. In Proceedings of the
+     optimization-inspired deep network for image compressive                  European Conference on Computer Vision (ECCV), pages
+     sensing. In Proceedings of the IEEE Conference on Com-                    286–301, 2018. 2
+     puter Vision and Pattern Recognition (CVPR), pages 1828–             [97] Zhonghao Zhang, Yipeng Liu, Jiani Liu, Fei Wen, and Ce
+     1837, 2018. 2, 3, 7, 8                                                    Zhu. Amp-net: Denoising-based deep unfolding for com-
+[84] Jiawei Zhang, Jinshan Pan, Jimmy Ren, Yibing Song, Lin-                   pressive image sensing. IEEE Transactions on Image Pro-
+     chao Bao, Rynson WH Lau, and Ming-Hsuan Yang. Dy-                         cessing, 30:1487–1500, 2020. 7, 8
+     namic scene deblurring using spatially variant recurrent             [98] Chen Zhao, Siwei Ma, Jian Zhang, Ruiqin Xiong, and
+     neural networks. In Proceedings of the IEEE Conference on                 Wen Gao. Video compressive sensing reconstruction via
+     Computer Vision and Pattern Recognition (CVPR), pages                     reweighted residual sparsity. IEEE Transactions on Cir-
+     2521–2529, 2018. 6                                                        cuits and Systems for Video Technology, 27(6):1182–1195,
+[85] Jian Zhang, Ruiqin Xiong, Chen Zhao, Yongbing Zhang,                      2016. 2
+     Siwei Ma, and Wen Gao. Concolor: Constrained non-                    [99] Chen Zhao, Jian Zhang, Siwei Ma, Xiaopeng Fan, Yong-
+     convex low-rank model for image deblocking. IEEE Trans-                   bing Zhang, and Wen Gao. Reducing image compression
+     actions on Image Processing, 25(3):1246–1259, 2016. 2                     artifacts by structural sparse representation and quantiza-
+[86] Jian Zhang, Chen Zhao, and Wen Gao. Optimization-                         tion constraint prior. IEEE Transactions on Circuits and
+     inspired compact deep compressive sensing. IEEE Jour-                     Systems for Video Technology, 27(10):2057–2071, 2016. 2
+     nal of Selected Topics in Signal Processing, 14(4):765–774,         [100] Daniel Zoran and Yair Weiss. From learning models of nat-
+     2020. 7, 8                                                                ural image patches to whole image restoration. In Proceed-
+[87] Jian Zhang, Debin Zhao, and Wen Gao. Group-based sparse                   ings of the IEEE International Conference on Computer Vi-
+     representation for image restoration. IEEE Transactions on                sion (ICCV), pages 479–486, 2011. 2
+     Image Processing, 23(8):3336–3351, 2014. 2
+
+
+
+                                                                    17389
+
+    Authorized licensed use limited to: SICHUAN UNIVERSITY. Downloaded on May 20,2026 at 00:49:42 UTC from IEEE Xplore. Restrictions apply.
