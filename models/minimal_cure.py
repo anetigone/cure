@@ -36,6 +36,44 @@ class DCField(nn.Module):
         return self.scale * physics_gradient(x, y)
 
 
+class ImplicitPhysicsField(nn.Module):
+    """
+    Lightweight implicit physics field.
+
+    It starts from the explicit residual direction x-y, then learns a
+    degradation-conditioned gated correction from (x, y, x-y, d).
+    """
+
+    def __init__(
+        self,
+        image_channels: int = 3,
+        d_dim: int = 16,
+        hidden_dim: int = 32,
+        kernel_size: int = 3,
+        init_correction_scale: float = 0.1,
+    ):
+        super().__init__()
+        padding = kernel_size // 2
+        in_channels = image_channels * 3 + d_dim
+        self.net = nn.Sequential(
+            nn.Conv2d(in_channels, hidden_dim, kernel_size, padding=padding),
+            nn.GELU(),
+            nn.Conv2d(hidden_dim, hidden_dim, kernel_size, padding=padding),
+            nn.GELU(),
+            nn.Conv2d(hidden_dim, image_channels * 2, kernel_size, padding=padding),
+        )
+        self.base_scale = nn.Parameter(torch.ones(1))
+        self.correction_scale = nn.Parameter(torch.tensor(float(init_correction_scale)))
+        nn.init.zeros_(self.net[-1].weight)
+        nn.init.zeros_(self.net[-1].bias)
+
+    def forward(self, x: Tensor, y: Tensor, d_map: Tensor) -> Tensor:
+        residual = physics_gradient(x, y)
+        gate_logits, direction = self.net(torch.cat([x, y, residual, d_map], dim=1)).chunk(2, dim=1)
+        correction = torch.sigmoid(gate_logits) * torch.tanh(direction)
+        return self.base_scale * residual + self.correction_scale * correction
+
+
 class DegradEncoder(nn.Module):
     def __init__(
         self,
@@ -170,6 +208,10 @@ class UnfoldingStep(nn.Module):
         degrad_update_hidden_dim: int = 32,
         degrad_update_kernel_size: int = 3,
         degrad_update_init_gate: float = 0.1,
+        dc_field_type: str = "explicit",
+        implicit_field_hidden_dim: int = 32,
+        implicit_field_kernel_size: int = 3,
+        implicit_field_init_scale: float = 0.1,
     ):
         super().__init__()
         self.core = core
@@ -182,7 +224,19 @@ class UnfoldingStep(nn.Module):
             nn.GELU(),
             nn.Conv2d(out_hidden_dim, image_channels, out_kernel_size, padding=out_padding),
         )
-        self.dc_field = DCField()
+        dc_field_type = dc_field_type.lower()
+        if dc_field_type == "explicit":
+            self.dc_field = DCField()
+        elif dc_field_type in {"implicit", "implicit_physics", "implicit_field"}:
+            self.dc_field = ImplicitPhysicsField(
+                image_channels=image_channels,
+                d_dim=d_dim,
+                hidden_dim=implicit_field_hidden_dim,
+                kernel_size=implicit_field_kernel_size,
+                init_correction_scale=implicit_field_init_scale,
+            )
+        else:
+            raise ValueError(f"Unknown dc_field_type: {dc_field_type}")
         self.deg_update = DegradUpdate(
             image_channels=image_channels,
             d_dim=d_dim,
@@ -263,6 +317,10 @@ class MinimalCURE(_MinimalRestorationBase):
         feat_dim: int = 32,
         h_dim: int = 64,
         ssm_kernel_size: int = 3,
+        dc_field_type: str = "explicit",
+        implicit_field_hidden_dim: int = 32,
+        implicit_field_kernel_size: int = 3,
+        implicit_field_init_scale: float = 0.1,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 3 + d_dim
@@ -274,6 +332,10 @@ class MinimalCURE(_MinimalRestorationBase):
                     d_dim=d_dim,
                     feat_dim=feat_dim,
                     h_dim=h_dim,
+                    dc_field_type=dc_field_type,
+                    implicit_field_hidden_dim=implicit_field_hidden_dim,
+                    implicit_field_kernel_size=implicit_field_kernel_size,
+                    implicit_field_init_scale=implicit_field_init_scale,
                 )
                 for _ in range(stages)
             ]
@@ -299,6 +361,10 @@ class MinimalCUREDUN(_MinimalRestorationBase):
         feat_dim: int = 32,
         h_dim: int = 64,
         dun_kernel_size: int = 3,
+        dc_field_type: str = "explicit",
+        implicit_field_hidden_dim: int = 32,
+        implicit_field_kernel_size: int = 3,
+        implicit_field_init_scale: float = 0.1,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 3 + d_dim
@@ -310,6 +376,10 @@ class MinimalCUREDUN(_MinimalRestorationBase):
                     d_dim=d_dim,
                     feat_dim=feat_dim,
                     h_dim=h_dim,
+                    dc_field_type=dc_field_type,
+                    implicit_field_hidden_dim=implicit_field_hidden_dim,
+                    implicit_field_kernel_size=implicit_field_kernel_size,
+                    implicit_field_init_scale=implicit_field_init_scale,
                 )
                 for _ in range(stages)
             ]

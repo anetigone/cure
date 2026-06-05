@@ -32,4 +32,11 @@ def build_model(config: dict[str, Any]) -> nn.Module:
     return MODEL_REGISTRY[name](**args)
 
 
-__all__ = ["DGUNet", "MinimalCURE", "MinimalCUREDUN", "MODEL_REGISTRY", "build_model", "register_model"]
+__all__ = [
+    "DGUNet",
+    "MinimalCURE",
+    "MinimalCUREDUN",
+    "MODEL_REGISTRY",
+    "build_model",
+    "register_model",
+]
