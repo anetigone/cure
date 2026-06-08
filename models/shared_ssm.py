@@ -6,14 +6,14 @@ import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
 
-from .minimal_cure import (
+from .cure import (
     ConvBlock,
     DCField,
     DegradEncoder,
     DegradUpdate,
     DUNUpdateBlock,
     ImplicitPhysicsField,
-    _MinimalRestorationBase,
+    _RestorationBase,
     physics_gradient,
 )
 
@@ -141,9 +141,9 @@ class SharedUnfoldingStep(nn.Module):
         return x_next, d_next, h_next, g
 
 
-class SharedMinimalCURE(_MinimalRestorationBase):
+class SharedSSM(_RestorationBase):
     """
-    Minimal CURE with a single SSM core shared across all unfolding stages.
+    CURE with a single SSM core shared across all unfolding stages.
 
     Stage differentiation is achieved through per-stage learnable delta biases
     that modulate the SSM discretization step size, while the continuous-time
@@ -264,9 +264,9 @@ class SharedSSMBlockWithFiLM(nn.Module):
         return h_next, y_out
 
 
-class SharedMinimalCUREFiLM(_MinimalRestorationBase):
+class SharedFiLM(_RestorationBase):
     """
-    Minimal CURE with a single SSM core shared across all stages,
+    CURE with a single SSM core shared across all stages,
     differentiated by per-stage FiLM modulation on the input features.
     """
 
@@ -331,9 +331,9 @@ class _DUNCoreAdapter(nn.Module):
         return self.dun(h, u)
 
 
-class SharedMinimalCUREDUN(_MinimalRestorationBase):
+class SharedDUN(_RestorationBase):
     """
-    Ablation: same shared-step structure as SharedMinimalCURE, but with a
+    Ablation: same shared-step structure as SharedSSM, but with a
     plain DUN residual CNN core instead of the SSM.
 
     The DUN core is shared across all stages. Stage differentiation comes

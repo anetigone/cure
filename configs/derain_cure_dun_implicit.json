@@ -1,7 +1,7 @@
 {
   "seed": 42,
   "device": "auto",
-  "output_dir": "runs/derain_shared_ssm_implicit_field_rain100l",
+  "output_dir": "runs/derain_cure_dun_implicit_rain100l",
   "data": {
     "root": "data/Rain100L",
     "lq_dir": "lq",
@@ -12,7 +12,7 @@
     "pin_memory": true
   },
   "model": {
-    "name": "minimal_cure_shared_ssm",
+    "name": "cure_dun",
     "args": {
       "stages": 6,
       "image_channels": 3,

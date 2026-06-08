@@ -1,7 +1,7 @@
 {
   "seed": 42,
   "device": "auto",
-  "output_dir": "runs/derain_shared_film_implicit_field_rain100l",
+  "output_dir": "runs/derain_cure_rain100l",
   "data": {
     "root": "data/Rain100L",
     "lq_dir": "lq",
@@ -12,18 +12,13 @@
     "pin_memory": true
   },
   "model": {
-    "name": "minimal_cure_shared_film",
+    "name": "cure",
     "args": {
       "stages": 6,
       "image_channels": 3,
       "d_dim": 16,
       "feat_dim": 32,
       "h_dim": 64,
-      "film_emb_dim": 32,
-      "dc_field_type": "implicit",
-      "implicit_field_hidden_dim": 32,
-      "implicit_field_kernel_size": 3,
-      "implicit_field_init_scale": 0.1,
       "return_dict": true
     }
   },

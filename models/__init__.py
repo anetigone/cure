@@ -5,17 +5,17 @@ from typing import Any
 from torch import nn
 
 from .dgunet import DGUNet
-from .minimal_cure import MinimalCURE, MinimalCUREDUN
-from .minimal_cure_shared_ssm import SharedMinimalCURE, SharedMinimalCUREFiLM, SharedMinimalCUREDUN
+from .cure import CURE, CUREDUN
+from .shared_ssm import SharedDUN, SharedFiLM, SharedSSM
 
 
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "dgunet": DGUNet,
-    "minimal_cure": MinimalCURE,
-    "minimal_cure_dun": MinimalCUREDUN,
-    "minimal_cure_shared_ssm": SharedMinimalCURE,
-    "minimal_cure_shared_film": SharedMinimalCUREFiLM,
-    "minimal_cure_shared_dun": SharedMinimalCUREDUN,
+    "cure": CURE,
+    "cure_dun": CUREDUN,
+    "shared_ssm": SharedSSM,
+    "shared_film": SharedFiLM,
+    "shared_dun": SharedDUN,
 }
 
 
@@ -37,12 +37,12 @@ def build_model(config: dict[str, Any]) -> nn.Module:
 
 
 __all__ = [
+    "CURE",
+    "CUREDUN",
     "DGUNet",
-    "MinimalCURE",
-    "MinimalCUREDUN",
-    "SharedMinimalCURE",
-    "SharedMinimalCUREFiLM",
-    "SharedMinimalCUREDUN",
+    "SharedDUN",
+    "SharedFiLM",
+    "SharedSSM",
     "MODEL_REGISTRY",
     "build_model",
     "register_model",

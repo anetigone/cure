@@ -255,7 +255,7 @@ class UnfoldingStep(nn.Module):
         return x_next, d_next, h_next, g
 
 
-class _MinimalRestorationBase(nn.Module):
+class _RestorationBase(nn.Module):
     def __init__(
         self,
         steps: nn.ModuleList,
@@ -306,8 +306,8 @@ class _MinimalRestorationBase(nn.Module):
         return x
 
 
-class MinimalCURE(_MinimalRestorationBase):
-    """Minimal CURE using the exponential SSM update core."""
+class CURE(_RestorationBase):
+    """CURE using the exponential SSM update core."""
 
     def __init__(
         self,
@@ -350,8 +350,8 @@ class MinimalCURE(_MinimalRestorationBase):
         )
 
 
-class MinimalCUREDUN(_MinimalRestorationBase):
-    """Minimal CURE ablation using a plain residual DUN update core."""
+class CUREDUN(_RestorationBase):
+    """CURE ablation using a plain residual DUN update core."""
 
     def __init__(
         self,

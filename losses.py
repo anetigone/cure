@@ -87,7 +87,7 @@ class MultiStageLoss(nn.Module):
 @register_loss("continuous_unfolding")
 class ContinuousUnfoldingLoss(nn.Module):
     """
-    Minimal objective from docs/method.md:
+    Compact objective from docs/method.md:
     L_rec + lambda_step * L_step + lambda_dc_field * ||g||_1.
 
     The implicit field term is intentionally weak; it keeps the smallest

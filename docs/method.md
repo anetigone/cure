@@ -375,7 +375,7 @@ The final output is
 
 ## Training Objective
 
-To avoid unstable optimization from too many coupled objectives, we use a minimal
+To avoid unstable optimization from too many coupled objectives, we use a compact
 training loss as the default:
 
 \[
