@@ -23,6 +23,7 @@
       "d_dim": 16,
       "feat_dim": 32,
       "h_dim": 64,
+      "core_type": "ssm",
       "return_dict": true
     }
   },
