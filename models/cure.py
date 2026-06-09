@@ -117,25 +117,6 @@ class DegradUpdate(nn.Module):
         return d + self.gate * torch.tanh(self.net(inp))
 
 
-class SpatialInteraction(nn.Module):
-    """Lightweight local coupling for the otherwise diagonal hidden-state update."""
-
-    def __init__(self, channels: int, kernel_size: int = 3, init_scale: float = 0.1):
-        super().__init__()
-        padding = kernel_size // 2
-        self.net = nn.Sequential(
-            nn.Conv2d(channels, channels, kernel_size, padding=padding, groups=channels),
-            nn.GELU(),
-            nn.Conv2d(channels, channels, 1),
-        )
-        self.scale = nn.Parameter(torch.tensor(float(init_scale)))
-        nn.init.zeros_(self.net[-1].weight)
-        nn.init.zeros_(self.net[-1].bias)
-
-    def forward(self, h: Tensor) -> Tensor:
-        return h + self.scale * self.net(h)
-
-
 class ExpSSMBlock(nn.Module):
     """
     One diagonal exponential Euler SSM update.
@@ -151,9 +132,6 @@ class ExpSSMBlock(nn.Module):
         kernel_size: int = 3,
         param_expand: int = 2,
         near_zero_eps: float = 1e-5,
-        spatial_interaction: bool = False,
-        spatial_kernel_size: int = 3,
-        spatial_init_scale: float = 0.1,
     ):
         super().__init__()
         padding = kernel_size // 2
@@ -167,11 +145,6 @@ class ExpSSMBlock(nn.Module):
         self.delta_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
         self.b_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
         self.d_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
-        self.spatial = (
-            SpatialInteraction(h_dim, kernel_size=spatial_kernel_size, init_scale=spatial_init_scale)
-            if spatial_interaction
-            else nn.Identity()
-        )
 
     def forward(self, h: Tensor, u: Tensor) -> tuple[Tensor, Tensor]:
         params = self.psi(u)
@@ -183,7 +156,6 @@ class ExpSSMBlock(nn.Module):
         a_bar = torch.exp(delta * a_diag)
         b_bar = torch.where(a_diag.abs() < self.near_zero_eps, delta, (a_bar - 1.0) / a_diag)
         h_next = a_bar * h + b_bar * bu
-        h_next = self.spatial(h_next)
         y_out = c * h_next + d * self.d_proj(u)
         return h_next, y_out
 
@@ -345,9 +317,6 @@ class CURE(_RestorationBase):
         feat_dim: int = 32,
         h_dim: int = 64,
         ssm_kernel_size: int = 3,
-        spatial_interaction: bool = False,
-        spatial_kernel_size: int = 3,
-        spatial_init_scale: float = 0.1,
         dc_field_type: str = "explicit",
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
@@ -358,14 +327,7 @@ class CURE(_RestorationBase):
         steps = nn.ModuleList(
             [
                 UnfoldingStep(
-                    core=ExpSSMBlock(
-                        h_dim=h_dim,
-                        u_dim=u_dim,
-                        kernel_size=ssm_kernel_size,
-                        spatial_interaction=spatial_interaction,
-                        spatial_kernel_size=spatial_kernel_size,
-                        spatial_init_scale=spatial_init_scale,
-                    ),
+                    core=ExpSSMBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=ssm_kernel_size),
                     image_channels=image_channels,
                     d_dim=d_dim,
                     feat_dim=feat_dim,
