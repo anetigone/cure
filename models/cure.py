@@ -7,6 +7,27 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 
 
+class MultiScaleConv2d(nn.Module):
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int = 3,
+        dilations: tuple[int, ...] = (1, 2),
+        bias: bool = True,
+    ):
+        super().__init__()
+        self.branches = nn.ModuleList([
+            nn.Conv2d(in_channels, out_channels, kernel_size, padding=d, dilation=d, bias=bias)
+            for d in dilations
+        ])
+        self.fusion = nn.Conv2d(out_channels * len(dilations), out_channels, 1, bias=bias)
+
+    def forward(self, x: Tensor) -> Tensor:
+        outs = [branch(x) for branch in self.branches]
+        return self.fusion(torch.cat(outs, dim=1))
+
+
 class ConvBlock(nn.Module):
     def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3):
         super().__init__()
@@ -123,6 +144,9 @@ class ExpSSMBlock(nn.Module):
 
     A is constrained negative with -softplus(a), so exp(delta * A) remains
     stable for positive delta.
+
+    When ``use_multiscale=True``, the input projections (psi-in, delta, B, D)
+    use dilated branches so the SSM can see rain streaks of different widths.
     """
 
     def __init__(
@@ -132,19 +156,32 @@ class ExpSSMBlock(nn.Module):
         kernel_size: int = 3,
         param_expand: int = 2,
         near_zero_eps: float = 1e-5,
+        use_multiscale: bool = True,
+        ssm_dilations: tuple[int, ...] = (1, 2),
     ):
         super().__init__()
         padding = kernel_size // 2
         param_dim = h_dim * param_expand
         self.near_zero_eps = near_zero_eps
-        self.psi = nn.Sequential(
-            nn.Conv2d(u_dim, param_dim, kernel_size, padding=padding),
-            nn.GELU(),
-            nn.Conv2d(param_dim, h_dim * 4, kernel_size, padding=padding),
-        )
-        self.delta_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
-        self.b_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
-        self.d_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
+        if use_multiscale:
+            self.psi_in = MultiScaleConv2d(u_dim, param_dim, kernel_size, dilations=ssm_dilations)
+            self.psi = nn.Sequential(
+                self.psi_in,
+                nn.GELU(),
+                nn.Conv2d(param_dim, h_dim * 4, kernel_size, padding=padding),
+            )
+            self.delta_proj = MultiScaleConv2d(u_dim, h_dim, kernel_size, dilations=ssm_dilations)
+            self.b_proj = MultiScaleConv2d(u_dim, h_dim, kernel_size, dilations=ssm_dilations)
+            self.d_proj = MultiScaleConv2d(u_dim, h_dim, kernel_size, dilations=ssm_dilations)
+        else:
+            self.psi = nn.Sequential(
+                nn.Conv2d(u_dim, param_dim, kernel_size, padding=padding),
+                nn.GELU(),
+                nn.Conv2d(param_dim, h_dim * 4, kernel_size, padding=padding),
+            )
+            self.delta_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
+            self.b_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
+            self.d_proj = nn.Conv2d(u_dim, h_dim, kernel_size, padding=padding)
 
     def forward(self, h: Tensor, u: Tensor) -> tuple[Tensor, Tensor]:
         params = self.psi(u)
@@ -244,12 +281,17 @@ class UnfoldingStep(nn.Module):
             kernel_size=degrad_update_kernel_size,
             init_gate=degrad_update_init_gate,
         )
+        gate_padding = out_kernel_size // 2
+        self.d_to_gate = nn.Conv2d(d_dim, image_channels, out_kernel_size, padding=gate_padding)
+        nn.init.constant_(self.d_to_gate.bias, 2.0)
 
     def forward(self, x: Tensor, y: Tensor, d: Tensor, h: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         g = self.dc_field(x, y, d)
         u = torch.cat([self.fx(x), self.fy(y), self.fg(g), d], dim=1)
         h_next, update_features = self.core(h, u)
         dx = self.out_head(update_features)
+        rain_gate = torch.sigmoid(self.d_to_gate(d))
+        dx = dx * rain_gate
         x_next = x + dx
         d_next = self.deg_update(x_next, x, y, d)
         return x_next, d_next, h_next, g
@@ -322,12 +364,17 @@ class CURE(_RestorationBase):
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
         return_dict: bool = True,
+        use_multiscale: bool = True,
+        ssm_dilations: tuple[int, ...] = (1, 2),
     ):
         u_dim = feat_dim * 3 + d_dim
         steps = nn.ModuleList(
             [
                 UnfoldingStep(
-                    core=ExpSSMBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=ssm_kernel_size),
+                    core=ExpSSMBlock(
+                        h_dim=h_dim, u_dim=u_dim, kernel_size=ssm_kernel_size,
+                        use_multiscale=use_multiscale, ssm_dilations=ssm_dilations,
+                    ),
                     image_channels=image_channels,
                     d_dim=d_dim,
                     feat_dim=feat_dim,
