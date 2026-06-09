@@ -25,11 +25,6 @@ def physics_gradient(x: Tensor, y: Tensor) -> Tensor:
     return x - y
 
 
-def inverse_softplus(value: float) -> float:
-    value_tensor = torch.tensor(float(value))
-    return float(torch.log(torch.expm1(value_tensor)))
-
-
 class DCField(nn.Module):
     """Fixed deraining data-consistency direction with a learnable scale."""
 
@@ -217,7 +212,6 @@ class UnfoldingStep(nn.Module):
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
-        init_dc_step: float = 0.02,
     ):
         super().__init__()
         self.core = core
@@ -250,14 +244,13 @@ class UnfoldingStep(nn.Module):
             kernel_size=degrad_update_kernel_size,
             init_gate=degrad_update_init_gate,
         )
-        self.dc_step_logit = nn.Parameter(torch.tensor(inverse_softplus(init_dc_step)))
 
     def forward(self, x: Tensor, y: Tensor, d: Tensor, h: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         g = self.dc_field(x, y, d)
         u = torch.cat([self.fx(x), self.fy(y), self.fg(g), d], dim=1)
         h_next, update_features = self.core(h, u)
         dx = self.out_head(update_features)
-        x_next = x - F.softplus(self.dc_step_logit) * g + dx
+        x_next = x + dx
         d_next = self.deg_update(x_next, x, y, d)
         return x_next, d_next, h_next, g
 
@@ -328,7 +321,6 @@ class CURE(_RestorationBase):
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
-        init_dc_step: float = 0.02,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 3 + d_dim
@@ -344,7 +336,6 @@ class CURE(_RestorationBase):
                     implicit_field_hidden_dim=implicit_field_hidden_dim,
                     implicit_field_kernel_size=implicit_field_kernel_size,
                     implicit_field_init_scale=implicit_field_init_scale,
-                    init_dc_step=init_dc_step,
                 )
                 for _ in range(stages)
             ]
@@ -374,7 +365,6 @@ class CUREDUN(_RestorationBase):
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
-        init_dc_step: float = 0.02,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 3 + d_dim
@@ -390,7 +380,6 @@ class CUREDUN(_RestorationBase):
                     implicit_field_hidden_dim=implicit_field_hidden_dim,
                     implicit_field_kernel_size=implicit_field_kernel_size,
                     implicit_field_init_scale=implicit_field_init_scale,
-                    init_dc_step=init_dc_step,
                 )
                 for _ in range(stages)
             ]
