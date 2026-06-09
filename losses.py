@@ -98,11 +98,15 @@ class ContinuousUnfoldingLoss(nn.Module):
         self,
         lambda_step: float = 0.01,
         lambda_dc_field: float = 0.0,
+        lambda_stage_rec: float = 0.0,
+        stage_decay: float = 0.8,
         rec: dict[str, Any] | None = None,
     ):
         super().__init__()
         self.lambda_step = lambda_step
         self.lambda_dc_field = lambda_dc_field
+        self.lambda_stage_rec = lambda_stage_rec
+        self.stage_decay = stage_decay
         self.rec = build_loss(rec or {"name": "charbonnier", "args": {"eps": 1e-3}})
 
     def forward(self, output: Tensor | dict[str, Any], target: Tensor, batch: dict[str, Any] | None = None) -> Tensor:
@@ -111,6 +115,18 @@ class ContinuousUnfoldingLoss(nn.Module):
 
         if isinstance(output, dict):
             trajectory = output.get("trajectory", [])
+            if self.lambda_stage_rec > 0.0 and len(trajectory) > 2:
+                stage_preds = trajectory[1:-1]
+                weights = [
+                    self.stage_decay ** (len(stage_preds) - idx - 1)
+                    for idx in range(len(stage_preds))
+                ]
+                normalizer = max(sum(weights), 1e-12)
+                stage_rec = pred.new_tensor(0.0)
+                for weight, stage_pred in zip(weights, stage_preds):
+                    stage_rec = stage_rec + float(weight) * self.rec(stage_pred, target, batch)
+                total = total + self.lambda_stage_rec * stage_rec / normalizer
+
             if self.lambda_step > 0.0 and len(trajectory) > 1:
                 step_terms = [
                     F.l1_loss(cur, prev.detach())

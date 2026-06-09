@@ -2,3 +2,5 @@
 *.pt
 data/
 *.png
+runs/
+backup/
