@@ -285,6 +285,8 @@ The image state and degradation state are updated by
 x_{k+1}
 =
 x_k
+-
+\eta_k g_k
 +
 \mathcal{O}_{\theta}(C_kh_{k+1},D_ku_k),
 \]
@@ -352,6 +354,8 @@ h_{k+1}
 x_{k+1}
 =
 x_k
+-
+\eta_k g_k
 +
 \mathcal{O}_{\theta}(C_kh_{k+1},D_ku_k),
 \]

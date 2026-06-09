@@ -23,6 +23,7 @@
       "implicit_field_hidden_dim": 32,
       "implicit_field_kernel_size": 3,
       "implicit_field_init_scale": 0.1,
+      "init_dc_step": 0.02,
       "return_dict": true
     }
   },
