@@ -194,6 +194,23 @@ class DUNUpdateBlock(nn.Module):
         return h_next, h_next
 
 
+class SAMLite(nn.Module):
+    """Lightweight stage attention module for image-feedback unfolding."""
+
+    def __init__(self, h_dim: int, image_channels: int = 3, kernel_size: int = 3):
+        super().__init__()
+        padding = kernel_size // 2
+        self.feature_head = nn.Conv2d(h_dim, h_dim, kernel_size, padding=padding)
+        self.image_head = nn.Conv2d(h_dim, image_channels, kernel_size, padding=padding)
+        nn.init.zeros_(self.image_head.weight)
+        nn.init.zeros_(self.image_head.bias)
+
+    def forward(self, features: Tensor, x: Tensor) -> tuple[Tensor, Tensor]:
+        feedback = self.feature_head(features) + features
+        image = self.image_head(features) + x
+        return feedback, image
+
+
 class UnfoldingStep(nn.Module):
     def __init__(
         self,
@@ -212,18 +229,27 @@ class UnfoldingStep(nn.Module):
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
+        sam_feedback_dim: int = 0,
+        use_sam_lite: bool = False,
     ):
         super().__init__()
         self.core = core
+        self.uses_sam_feedback = sam_feedback_dim > 0
+        self.use_sam_lite = use_sam_lite
         self.fx = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
         self.fy = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
         self.fg = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
+        if self.uses_sam_feedback:
+            self.fsam = ConvBlock(sam_feedback_dim, feat_dim, kernel_size=feature_kernel_size)
         out_padding = out_kernel_size // 2
-        self.out_head = nn.Sequential(
-            nn.Conv2d(h_dim, out_hidden_dim, out_kernel_size, padding=out_padding),
-            nn.GELU(),
-            nn.Conv2d(out_hidden_dim, image_channels, out_kernel_size, padding=out_padding),
-        )
+        if self.use_sam_lite:
+            self.sam_lite = SAMLite(h_dim=h_dim, image_channels=image_channels, kernel_size=out_kernel_size)
+        else:
+            self.out_head = nn.Sequential(
+                nn.Conv2d(h_dim, out_hidden_dim, out_kernel_size, padding=out_padding),
+                nn.GELU(),
+                nn.Conv2d(out_hidden_dim, image_channels, out_kernel_size, padding=out_padding),
+            )
         dc_field_type = dc_field_type.lower()
         if dc_field_type == "explicit":
             self.dc_field = DCField()
@@ -245,13 +271,31 @@ class UnfoldingStep(nn.Module):
             init_gate=degrad_update_init_gate,
         )
 
-    def forward(self, x: Tensor, y: Tensor, d: Tensor, h: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    def forward(
+        self,
+        x: Tensor,
+        y: Tensor,
+        d: Tensor,
+        h: Tensor,
+        sam_feedback: Tensor | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
         g = self.dc_field(x, y, d)
-        u = torch.cat([self.fx(x), self.fy(y), self.fg(g), d], dim=1)
+        features = [self.fx(x), self.fy(y), self.fg(g), d]
+        if self.uses_sam_feedback:
+            if sam_feedback is None:
+                sam_feedback = h.new_zeros(h.shape)
+            features.append(self.fsam(sam_feedback))
+        u = torch.cat(features, dim=1)
         h_next, update_features = self.core(h, u)
-        dx = self.out_head(update_features)
-        x_next = x + dx
+        if self.use_sam_lite:
+            next_feedback, x_next = self.sam_lite(update_features, x)
+        else:
+            dx = self.out_head(update_features)
+            x_next = x + dx
+            next_feedback = sam_feedback
         d_next = self.deg_update(x_next, x, y, d)
+        if self.use_sam_lite:
+            return x_next, d_next, h_next, g, next_feedback
         return x_next, d_next, h_next, g
 
 
@@ -293,9 +337,13 @@ class _RestorationBase(nn.Module):
         h = self.h_init(y)
         trajectory = [x]
         dc_fields = []
+        sam_feedback = None
 
         for step in self.steps:
-            x, d, h, g = step(x, y, d, h)
+            if getattr(step, "uses_sam_feedback", False):
+                x, d, h, g, sam_feedback = step(x, y, d, h, sam_feedback)
+            else:
+                x, d, h, g = step(x, y, d, h)
             trajectory.append(x)
             dc_fields.append(g)
 
@@ -336,6 +384,52 @@ class CURE(_RestorationBase):
                     implicit_field_hidden_dim=implicit_field_hidden_dim,
                     implicit_field_kernel_size=implicit_field_kernel_size,
                     implicit_field_init_scale=implicit_field_init_scale,
+                )
+                for _ in range(stages)
+            ]
+        )
+        super().__init__(
+            steps=steps,
+            stages=stages,
+            image_channels=image_channels,
+            d_dim=d_dim,
+            h_dim=h_dim,
+            return_dict=return_dict,
+        )
+
+
+class CURESAMLite(_RestorationBase):
+    """CURE with DGUNet-style lightweight SAM feedback between stages."""
+
+    def __init__(
+        self,
+        stages: int = 3,
+        image_channels: int = 3,
+        d_dim: int = 16,
+        feat_dim: int = 32,
+        h_dim: int = 64,
+        ssm_kernel_size: int = 3,
+        dc_field_type: str = "explicit",
+        implicit_field_hidden_dim: int = 32,
+        implicit_field_kernel_size: int = 3,
+        implicit_field_init_scale: float = 0.1,
+        return_dict: bool = True,
+    ):
+        u_dim = feat_dim * 4 + d_dim
+        steps = nn.ModuleList(
+            [
+                UnfoldingStep(
+                    core=ExpSSMBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=ssm_kernel_size),
+                    image_channels=image_channels,
+                    d_dim=d_dim,
+                    feat_dim=feat_dim,
+                    h_dim=h_dim,
+                    dc_field_type=dc_field_type,
+                    implicit_field_hidden_dim=implicit_field_hidden_dim,
+                    implicit_field_kernel_size=implicit_field_kernel_size,
+                    implicit_field_init_scale=implicit_field_init_scale,
+                    sam_feedback_dim=h_dim,
+                    use_sam_lite=True,
                 )
                 for _ in range(stages)
             ]
