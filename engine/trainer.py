@@ -53,6 +53,16 @@ def crop_to_size(output: Any, size: tuple[int, int]) -> Any:
     return output
 
 
+def forward_model(model: nn.Module, lq: torch.Tensor, batch: dict[str, Any], pad_multiple: int) -> Any:
+    if getattr(model, "requires_key_input", False):
+        key = batch.get("lq_key", batch["lq"])
+        key, _ = pad_to_multiple(key, pad_multiple)
+        if key.shape[-2:] != lq.shape[-2:]:
+            key = F.interpolate(key, size=lq.shape[-2:], mode="bilinear", align_corners=False)
+        return model(lq, key)
+    return model(lq)
+
+
 def train_one_epoch(
     model: nn.Module,
     loader: DataLoader,
@@ -81,7 +91,8 @@ def train_one_epoch(
 
         lq, original_size = pad_to_multiple(batch["lq"], pad_multiple)
         with autocast_context(device, autocast_enabled):
-            output = model(lq)
+            batch["epoch"] = epoch
+            output = forward_model(model, lq, batch, pad_multiple)
             output = crop_to_size(output, original_size)
             loss = criterion(output, batch["hq"], batch)
 

@@ -84,6 +84,31 @@ class MultiStageLoss(nn.Module):
         return total / max(normalizer, 1e-12)
 
 
+@register_loss("airnet")
+class AirNetLoss(nn.Module):
+    def __init__(
+        self,
+        rec: dict[str, Any] | None = None,
+        lambda_contrast: float = 0.1,
+        encoder_warmup_epochs: int = 0,
+    ):
+        super().__init__()
+        self.rec = build_loss(rec or {"name": "l1"})
+        self.lambda_contrast = lambda_contrast
+        self.encoder_warmup_epochs = encoder_warmup_epochs
+        self.ce = nn.CrossEntropyLoss()
+
+    def forward(self, output: Tensor | dict[str, Any], target: Tensor, batch: dict[str, Any] | None = None) -> Tensor:
+        if not isinstance(output, dict) or "logits" not in output or "labels" not in output:
+            return self.rec(output, target, batch)
+
+        contrast = self.ce(output["logits"], output["labels"])
+        epoch = int((batch or {}).get("epoch", 0))
+        if self.encoder_warmup_epochs > 0 and epoch <= self.encoder_warmup_epochs:
+            return contrast
+        return self.rec(output, target, batch) + self.lambda_contrast * contrast
+
+
 @register_loss("continuous_unfolding")
 class ContinuousUnfoldingLoss(nn.Module):
     """

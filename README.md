@@ -6,6 +6,7 @@ Image deraining using Continuous-time Unfolding with Restoration (CURE).
 
 - `dataset.py` — paired LQ/HQ image dataset for Rain100L-style folders.
 - `models/` — model registry (`cure_sam_unet` for CURE, `dgunet` for baseline).
+- `configs/derain_airnet.json` — AirNet CVPR 2022 baseline adapted to the shared trainer.
 - `losses.py` — extensible loss registry.
 - `engine/trainer.py` — shared train/eval loops.
 - `train.py` — config-driven training entry point.
@@ -34,6 +35,12 @@ Train DGUNet baseline:
 
 ```bash
 python train.py --config configs/derain_dgunet.json
+```
+
+Train AirNet baseline:
+
+```bash
+python train.py --config configs/derain_airnet.json
 ```
 
 Evaluate:

@@ -1,0 +1,59 @@
+{
+  "seed": 42,
+  "device": "auto",
+  "output_dir": "runs/derain_airnet_rain100l",
+  "data": {
+    "root": "data/Rain100L",
+    "lq_dir": "lq",
+    "hq_dir": "hq",
+    "split": [0.75, 0.15, 0.10],
+    "crop_size": 128,
+    "num_workers": 0,
+    "pin_memory": true
+  },
+  "model": {
+    "name": "airnet",
+    "args": {
+      "encoder_dim": 256,
+      "queue_size": 256,
+      "momentum": 0.999,
+      "temperature": 0.07,
+      "n_groups": 5,
+      "n_blocks": 5,
+      "n_feats": 64
+    }
+  },
+  "loss": {
+    "name": "airnet",
+    "args": {
+      "rec": {
+        "name": "l1"
+      },
+      "lambda_contrast": 0.1,
+      "encoder_warmup_epochs": 0
+    }
+  },
+  "optimizer": {
+    "name": "adam",
+    "args": {
+      "lr": 0.0001,
+      "betas": [0.9, 0.999],
+      "weight_decay": 0.0
+    }
+  },
+  "scheduler": {
+    "name": "cosine",
+    "args": {
+      "T_max": 100,
+      "eta_min": 0.000001
+    }
+  },
+  "train": {
+    "epochs": 100,
+    "batch_size": 2,
+    "amp": true,
+    "grad_clip_norm": 1.0,
+    "pad_multiple": 8,
+    "log_interval": 20
+  }
+}
