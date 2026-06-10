@@ -4,13 +4,13 @@ from typing import Any
 
 from torch import nn
 
-from .cure import CURESAMUNet
+from .cure import CURE
 from .dgunet import DGUNet
 
 
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "dgunet": DGUNet,
-    "cure": CURESAMUNet,
+    "cure": CURE,
 }
 
 
@@ -32,7 +32,7 @@ def build_model(config: dict[str, Any]) -> nn.Module:
 
 
 __all__ = [
-    "CURESAMUNet",
+    "CURE",
     "DGUNet",
     "MODEL_REGISTRY",
     "build_model",

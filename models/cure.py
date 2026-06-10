@@ -8,6 +8,11 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 
 
+# ---------------------------------------------------------------------------
+# Prior building blocks
+# ---------------------------------------------------------------------------
+
+
 class ConvBlock(nn.Module):
     def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3):
         super().__init__()
@@ -69,56 +74,9 @@ def make_prior_block(kind: str, in_channels: int, out_channels: int, kernel_size
     raise ValueError(f"Unknown prior block type: {kind}")
 
 
-class ImageResBlock(nn.Module):
-    def __init__(self, channels: int = 3, hidden_channels: int = 32, kernel_size: int = 3):
-        super().__init__()
-        padding = kernel_size // 2
-        last = nn.Conv2d(hidden_channels, channels, kernel_size, padding=padding)
-        nn.init.zeros_(last.weight)
-        nn.init.zeros_(last.bias)
-        self.body = nn.Sequential(
-            nn.Conv2d(channels, hidden_channels, kernel_size, padding=padding),
-            nn.GELU(),
-            last,
-        )
-
-    def forward(self, x: Tensor) -> Tensor:
-        return x + self.body(x)
-
-
-class IdentityPreStep(nn.Module):
-    def forward(self, x: Tensor, y: Tensor) -> Tensor:
-        return x
-
-
-class GDMPreStep(nn.Module):
-    """DGUNet-style learnable image-domain data-consistency pre-step."""
-
-    def __init__(
-        self,
-        image_channels: int = 3,
-        hidden_dim: int = 32,
-        kernel_size: int = 3,
-        init_step: float = 0.5,
-        max_step: float = 1.0,
-    ):
-        super().__init__()
-        if max_step <= 0.0:
-            raise ValueError(f"GDMPreStep max_step must be > 0, got {max_step}.")
-        self.phi = ImageResBlock(image_channels, hidden_dim, kernel_size)
-        self.phit = ImageResBlock(image_channels, hidden_dim, kernel_size)
-        self.max_step = float(max_step)
-        bounded_init = max(min(float(init_step) / self.max_step, 0.99), -0.99)
-        self.raw_step = nn.Parameter(torch.tensor(math.atanh(bounded_init)))
-
-    def forward(self, x: Tensor, y: Tensor) -> Tensor:
-        residual = self.phi(x) - y
-        step = torch.tanh(self.raw_step) * self.max_step
-        return x - step * self.phit(residual)
-
-
-def physics_gradient(x: Tensor, y: Tensor) -> Tensor:
-    return x - y
+# ---------------------------------------------------------------------------
+# Data-consistency field
+# ---------------------------------------------------------------------------
 
 
 class DCField(nn.Module):
@@ -129,14 +87,14 @@ class DCField(nn.Module):
         self.scale = nn.Parameter(torch.ones(1))
 
     def forward(self, x: Tensor, y: Tensor, d_map: Tensor) -> Tensor:
-        return self.scale * physics_gradient(x, y)
+        return self.scale * (x - y)
 
 
 class ImplicitPhysicsField(nn.Module):
     """
     Lightweight implicit physics field.
 
-    It starts from the explicit residual direction x-y, then learns a
+    Starts from the explicit residual direction x-y, then learns a
     degradation-conditioned gated correction from (x, y, x-y, d).
     """
 
@@ -164,10 +122,15 @@ class ImplicitPhysicsField(nn.Module):
         nn.init.zeros_(self.net[-1].bias)
 
     def forward(self, x: Tensor, y: Tensor, d_map: Tensor) -> Tensor:
-        residual = physics_gradient(x, y)
+        residual = x - y
         gate_logits, direction = self.net(torch.cat([x, y, residual, d_map], dim=1)).chunk(2, dim=1)
         correction = torch.sigmoid(gate_logits) * torch.tanh(direction)
         return self.base_scale * residual + self.correction_scale * correction
+
+
+# ---------------------------------------------------------------------------
+# Degradation encoder / update
+# ---------------------------------------------------------------------------
 
 
 class DegradEncoder(nn.Module):
@@ -213,6 +176,11 @@ class DegradUpdate(nn.Module):
         return d + self.gate * torch.tanh(self.net(inp))
 
 
+# ---------------------------------------------------------------------------
+# Exponential SSM core
+# ---------------------------------------------------------------------------
+
+
 class ExpSSMBlock(nn.Module):
     """
     One diagonal exponential Euler SSM update.
@@ -256,38 +224,9 @@ class ExpSSMBlock(nn.Module):
         return h_next, y_out
 
 
-class DUNUpdateBlock(nn.Module):
-    """
-    Plain learned DUN-style update.
-
-    This removes the exponential SSM transition and uses a residual CNN update
-    on the current hidden state conditioned by the unfolding features.
-    """
-
-    def __init__(
-        self,
-        h_dim: int,
-        u_dim: int,
-        hidden_dim: int | None = None,
-        kernel_size: int = 3,
-        init_step_scale: float = 0.1,
-    ):
-        super().__init__()
-        hidden_dim = hidden_dim or h_dim
-        padding = kernel_size // 2
-        self.net = nn.Sequential(
-            nn.Conv2d(h_dim + u_dim, hidden_dim, kernel_size, padding=padding),
-            nn.GELU(),
-            nn.Conv2d(hidden_dim, hidden_dim, kernel_size, padding=padding),
-            nn.GELU(),
-            nn.Conv2d(hidden_dim, h_dim, kernel_size, padding=padding),
-        )
-        self.step_scale = nn.Parameter(torch.tensor(float(init_step_scale)))
-
-    def forward(self, h: Tensor, u: Tensor) -> tuple[Tensor, Tensor]:
-        update = self.net(torch.cat([h, u], dim=1))
-        h_next = h + self.step_scale * update
-        return h_next, h_next
+# ---------------------------------------------------------------------------
+# Stage attention module (SAM-lite) & TinyUNet prior
+# ---------------------------------------------------------------------------
 
 
 class SAMLite(nn.Module):
@@ -369,6 +308,11 @@ class TinyUNetPrior(nn.Module):
         return x + res_scale * delta
 
 
+# ---------------------------------------------------------------------------
+# Single unfolding step (SAM-lite + U-Net prior, always-on)
+# ---------------------------------------------------------------------------
+
+
 class UnfoldingStep(nn.Module):
     def __init__(
         self,
@@ -378,7 +322,6 @@ class UnfoldingStep(nn.Module):
         feat_dim: int = 32,
         h_dim: int = 64,
         feature_kernel_size: int = 3,
-        out_hidden_dim: int = 32,
         out_kernel_size: int = 3,
         degrad_update_hidden_dim: int = 32,
         degrad_update_kernel_size: int = 3,
@@ -387,61 +330,35 @@ class UnfoldingStep(nn.Module):
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
-        sam_feedback_dim: int = 0,
-        use_sam_lite: bool = False,
-        use_unet_prior: bool = False,
         unet_prior_init_scale: float = 0.1,
         unet_prior_depth: int = 1,
         unet_prior_max_scale: float = 0.25,
         unet_prior_delta_bound: float = 1.0,
         unet_prior_block_type: str = "conv",
-        use_gdm_prestep: bool = False,
-        gdm_hidden_dim: int = 32,
-        gdm_kernel_size: int = 3,
-        gdm_init_step: float = 0.5,
-        gdm_max_step: float = 1.0,
+        sam_feedback_dim: int = 64,
     ):
         super().__init__()
-        self.core = core
-        self.uses_sam_feedback = sam_feedback_dim > 0
-        self.use_sam_lite = use_sam_lite
-        self.gdm_prestep = (
-            GDMPreStep(
-                image_channels=image_channels,
-                hidden_dim=gdm_hidden_dim,
-                kernel_size=gdm_kernel_size,
-                init_step=gdm_init_step,
-                max_step=gdm_max_step,
-            )
-            if use_gdm_prestep
-            else IdentityPreStep()
-        )
+        # Feature projections: x, y, g, sam_feedback → feat_dim each
         self.fx = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
         self.fy = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
         self.fg = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
-        if self.uses_sam_feedback:
-            self.fsam = ConvBlock(sam_feedback_dim, feat_dim, kernel_size=feature_kernel_size)
-        out_padding = out_kernel_size // 2
-        if self.use_sam_lite:
-            self.sam_prior = (
-                TinyUNetPrior(
-                    channels=h_dim,
-                    init_scale=unet_prior_init_scale,
-                    depth=unet_prior_depth,
-                    max_scale=unet_prior_max_scale,
-                    delta_bound=unet_prior_delta_bound,
-                    block_type=unet_prior_block_type,
-                )
-                if use_unet_prior
-                else nn.Identity()
-            )
-            self.sam_lite = SAMLite(h_dim=h_dim, image_channels=image_channels, kernel_size=out_kernel_size)
-        else:
-            self.out_head = nn.Sequential(
-                nn.Conv2d(h_dim, out_hidden_dim, out_kernel_size, padding=out_padding),
-                nn.GELU(),
-                nn.Conv2d(out_hidden_dim, image_channels, out_kernel_size, padding=out_padding),
-            )
+        self.fsam = ConvBlock(sam_feedback_dim, feat_dim, kernel_size=feature_kernel_size)
+
+        # Core SSM transition
+        self.core = core
+
+        # SAM-lite + U-Net prior (always active)
+        self.sam_prior = TinyUNetPrior(
+            channels=h_dim,
+            init_scale=unet_prior_init_scale,
+            depth=unet_prior_depth,
+            max_scale=unet_prior_max_scale,
+            delta_bound=unet_prior_delta_bound,
+            block_type=unet_prior_block_type,
+        )
+        self.sam_lite = SAMLite(h_dim=h_dim, image_channels=image_channels, kernel_size=out_kernel_size)
+
+        # DC field
         dc_field_type = dc_field_type.lower()
         if dc_field_type == "explicit":
             self.dc_field = DCField()
@@ -455,6 +372,8 @@ class UnfoldingStep(nn.Module):
             )
         else:
             raise ValueError(f"Unknown dc_field_type: {dc_field_type}")
+
+        # Degradation update
         self.deg_update = DegradUpdate(
             image_channels=image_channels,
             d_dim=d_dim,
@@ -470,27 +389,22 @@ class UnfoldingStep(nn.Module):
         d: Tensor,
         h: Tensor,
         sam_feedback: Tensor | None = None,
-    ) -> tuple[Tensor, Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
-        x_dc = self.gdm_prestep(x, y)
-        g = self.dc_field(x_dc, y, d)
-        features = [self.fx(x_dc), self.fy(y), self.fg(g), d]
-        if self.uses_sam_feedback:
-            if sam_feedback is None:
-                sam_feedback = h.new_zeros(h.shape)
-            features.append(self.fsam(sam_feedback))
-        u = torch.cat(features, dim=1)
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+        if sam_feedback is None:
+            sam_feedback = h.new_zeros(h.shape)
+
+        g = self.dc_field(x, y, d)
+        u = torch.cat([self.fx(x), self.fy(y), self.fg(g), d, self.fsam(sam_feedback)], dim=1)
         h_next, update_features = self.core(h, u)
-        if self.use_sam_lite:
-            update_features = self.sam_prior(update_features)
-            next_feedback, x_next = self.sam_lite(update_features, x_dc)
-        else:
-            dx = self.out_head(update_features)
-            x_next = x_dc + dx
-            next_feedback = sam_feedback
+        update_features = self.sam_prior(update_features)
+        next_feedback, x_next = self.sam_lite(update_features, x)
         d_next = self.deg_update(x_next, x, y, d)
-        if self.use_sam_lite:
-            return x_next, d_next, h_next, g, next_feedback
-        return x_next, d_next, h_next, g
+        return x_next, d_next, h_next, g, next_feedback
+
+
+# ---------------------------------------------------------------------------
+# Base / full model
+# ---------------------------------------------------------------------------
 
 
 class _RestorationBase(nn.Module):
@@ -534,10 +448,7 @@ class _RestorationBase(nn.Module):
         sam_feedback = None
 
         for step in self.steps:
-            if getattr(step, "uses_sam_feedback", False):
-                x, d, h, g, sam_feedback = step(x, y, d, h, sam_feedback)
-            else:
-                x, d, h, g = step(x, y, d, h)
+            x, d, h, g, sam_feedback = step(x, y, d, h, sam_feedback)
             trajectory.append(x)
             dc_fields.append(g)
 
@@ -549,117 +460,7 @@ class _RestorationBase(nn.Module):
 
 
 class CURE(_RestorationBase):
-    """CURE using the exponential SSM update core."""
-
-    def __init__(
-        self,
-        stages: int = 3,
-        image_channels: int = 3,
-        d_dim: int = 16,
-        feat_dim: int = 32,
-        h_dim: int = 64,
-        ssm_kernel_size: int = 3,
-        dc_field_type: str = "explicit",
-        implicit_field_hidden_dim: int = 32,
-        implicit_field_kernel_size: int = 3,
-        implicit_field_init_scale: float = 0.1,
-        use_gdm_prestep: bool = False,
-        gdm_hidden_dim: int = 32,
-        gdm_kernel_size: int = 3,
-        gdm_init_step: float = 0.5,
-        gdm_max_step: float = 1.0,
-        return_dict: bool = True,
-    ):
-        u_dim = feat_dim * 3 + d_dim
-        steps = nn.ModuleList(
-            [
-                UnfoldingStep(
-                    core=ExpSSMBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=ssm_kernel_size),
-                    image_channels=image_channels,
-                    d_dim=d_dim,
-                    feat_dim=feat_dim,
-                    h_dim=h_dim,
-                    dc_field_type=dc_field_type,
-                    implicit_field_hidden_dim=implicit_field_hidden_dim,
-                    implicit_field_kernel_size=implicit_field_kernel_size,
-                    implicit_field_init_scale=implicit_field_init_scale,
-                    use_gdm_prestep=use_gdm_prestep,
-                    gdm_hidden_dim=gdm_hidden_dim,
-                    gdm_kernel_size=gdm_kernel_size,
-                    gdm_init_step=gdm_init_step,
-                    gdm_max_step=gdm_max_step,
-                )
-                for _ in range(stages)
-            ]
-        )
-        super().__init__(
-            steps=steps,
-            stages=stages,
-            image_channels=image_channels,
-            d_dim=d_dim,
-            h_dim=h_dim,
-            return_dict=return_dict,
-        )
-
-
-class CURESAMLite(_RestorationBase):
-    """CURE with DGUNet-style lightweight SAM feedback between stages."""
-
-    def __init__(
-        self,
-        stages: int = 3,
-        image_channels: int = 3,
-        d_dim: int = 16,
-        feat_dim: int = 32,
-        h_dim: int = 64,
-        ssm_kernel_size: int = 3,
-        dc_field_type: str = "explicit",
-        implicit_field_hidden_dim: int = 32,
-        implicit_field_kernel_size: int = 3,
-        implicit_field_init_scale: float = 0.1,
-        use_gdm_prestep: bool = False,
-        gdm_hidden_dim: int = 32,
-        gdm_kernel_size: int = 3,
-        gdm_init_step: float = 0.5,
-        gdm_max_step: float = 1.0,
-        return_dict: bool = True,
-    ):
-        u_dim = feat_dim * 4 + d_dim
-        steps = nn.ModuleList(
-            [
-                UnfoldingStep(
-                    core=ExpSSMBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=ssm_kernel_size),
-                    image_channels=image_channels,
-                    d_dim=d_dim,
-                    feat_dim=feat_dim,
-                    h_dim=h_dim,
-                    dc_field_type=dc_field_type,
-                    implicit_field_hidden_dim=implicit_field_hidden_dim,
-                    implicit_field_kernel_size=implicit_field_kernel_size,
-                    implicit_field_init_scale=implicit_field_init_scale,
-                    sam_feedback_dim=h_dim,
-                    use_sam_lite=True,
-                    use_gdm_prestep=use_gdm_prestep,
-                    gdm_hidden_dim=gdm_hidden_dim,
-                    gdm_kernel_size=gdm_kernel_size,
-                    gdm_init_step=gdm_init_step,
-                    gdm_max_step=gdm_max_step,
-                )
-                for _ in range(stages)
-            ]
-        )
-        super().__init__(
-            steps=steps,
-            stages=stages,
-            image_channels=image_channels,
-            d_dim=d_dim,
-            h_dim=h_dim,
-            return_dict=return_dict,
-        )
-
-
-class CURESAMUNet(_RestorationBase):
-    """CURE SAM-lite variant with a one-level U-Net prior before image feedback."""
+    """CURE: Contextual Unfolding for Restoration via Exponential SSM with SAM-lite + U-Net prior."""
 
     def __init__(
         self,
@@ -678,14 +479,9 @@ class CURESAMUNet(_RestorationBase):
         unet_prior_max_scale: float = 0.25,
         unet_prior_delta_bound: float = 1.0,
         unet_prior_block_type: str = "conv",
-        use_gdm_prestep: bool = False,
-        gdm_hidden_dim: int = 32,
-        gdm_kernel_size: int = 3,
-        gdm_init_step: float = 0.5,
-        gdm_max_step: float = 1.0,
         return_dict: bool = True,
     ):
-        u_dim = feat_dim * 4 + d_dim
+        u_dim = feat_dim * 4 + d_dim  # fx + fy + fg + d + fsam
         steps = nn.ModuleList(
             [
                 UnfoldingStep(
@@ -699,72 +495,11 @@ class CURESAMUNet(_RestorationBase):
                     implicit_field_kernel_size=implicit_field_kernel_size,
                     implicit_field_init_scale=implicit_field_init_scale,
                     sam_feedback_dim=h_dim,
-                    use_sam_lite=True,
-                    use_unet_prior=True,
                     unet_prior_init_scale=unet_prior_init_scale,
                     unet_prior_depth=unet_prior_depth,
                     unet_prior_max_scale=unet_prior_max_scale,
                     unet_prior_delta_bound=unet_prior_delta_bound,
                     unet_prior_block_type=unet_prior_block_type,
-                    use_gdm_prestep=use_gdm_prestep,
-                    gdm_hidden_dim=gdm_hidden_dim,
-                    gdm_kernel_size=gdm_kernel_size,
-                    gdm_init_step=gdm_init_step,
-                    gdm_max_step=gdm_max_step,
-                )
-                for _ in range(stages)
-            ]
-        )
-        super().__init__(
-            steps=steps,
-            stages=stages,
-            image_channels=image_channels,
-            d_dim=d_dim,
-            h_dim=h_dim,
-            return_dict=return_dict,
-        )
-
-
-class CUREDUN(_RestorationBase):
-    """CURE ablation using a plain residual DUN update core."""
-
-    def __init__(
-        self,
-        stages: int = 3,
-        image_channels: int = 3,
-        d_dim: int = 16,
-        feat_dim: int = 32,
-        h_dim: int = 64,
-        dun_kernel_size: int = 3,
-        dc_field_type: str = "explicit",
-        implicit_field_hidden_dim: int = 32,
-        implicit_field_kernel_size: int = 3,
-        implicit_field_init_scale: float = 0.1,
-        use_gdm_prestep: bool = False,
-        gdm_hidden_dim: int = 32,
-        gdm_kernel_size: int = 3,
-        gdm_init_step: float = 0.5,
-        gdm_max_step: float = 1.0,
-        return_dict: bool = True,
-    ):
-        u_dim = feat_dim * 3 + d_dim
-        steps = nn.ModuleList(
-            [
-                UnfoldingStep(
-                    core=DUNUpdateBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=dun_kernel_size),
-                    image_channels=image_channels,
-                    d_dim=d_dim,
-                    feat_dim=feat_dim,
-                    h_dim=h_dim,
-                    dc_field_type=dc_field_type,
-                    implicit_field_hidden_dim=implicit_field_hidden_dim,
-                    implicit_field_kernel_size=implicit_field_kernel_size,
-                    implicit_field_init_scale=implicit_field_init_scale,
-                    use_gdm_prestep=use_gdm_prestep,
-                    gdm_hidden_dim=gdm_hidden_dim,
-                    gdm_kernel_size=gdm_kernel_size,
-                    gdm_init_step=gdm_init_step,
-                    gdm_max_step=gdm_max_step,
                 )
                 for _ in range(stages)
             ]
