@@ -23,7 +23,10 @@
       "implicit_field_hidden_dim": 32,
       "implicit_field_kernel_size": 3,
       "implicit_field_init_scale": 0.1,
+      "unet_prior_depth": 1,
       "unet_prior_init_scale": 0.1,
+      "unet_prior_max_scale": 0.25,
+      "unet_prior_delta_bound": 1.0,
       "return_dict": true
     }
   },

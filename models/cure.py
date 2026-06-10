@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import torch
@@ -212,27 +213,62 @@ class SAMLite(nn.Module):
 
 
 class TinyUNetPrior(nn.Module):
-    """One-level U-Net prior over latent update features."""
+    """Small configurable U-Net prior over latent update features."""
 
-    def __init__(self, channels: int, hidden_channels: int | None = None, init_scale: float = 0.1):
+    def __init__(
+        self,
+        channels: int,
+        hidden_channels: int | None = None,
+        init_scale: float = 0.1,
+        depth: int = 1,
+        max_scale: float = 0.25,
+        delta_bound: float = 1.0,
+    ):
         super().__init__()
+        if depth < 1:
+            raise ValueError(f"TinyUNetPrior depth must be >= 1, got {depth}.")
+        if max_scale <= 0.0:
+            raise ValueError(f"TinyUNetPrior max_scale must be > 0, got {max_scale}.")
         hidden_channels = hidden_channels or channels
-        self.enc = ConvBlock(channels, hidden_channels)
-        self.down = nn.Sequential(
-            nn.Conv2d(hidden_channels, hidden_channels, 3, stride=2, padding=1),
-            nn.GELU(),
+        self.max_scale = float(max_scale)
+        self.delta_bound = float(delta_bound)
+        self.enc_blocks = nn.ModuleList(
+            [
+                ConvBlock(channels if level == 0 else hidden_channels, hidden_channels)
+                for level in range(depth)
+            ]
+        )
+        self.down_blocks = nn.ModuleList(
+            [
+                nn.Sequential(
+                    nn.Conv2d(hidden_channels, hidden_channels, 3, stride=2, padding=1),
+                    nn.GELU(),
+                )
+                for _ in range(depth)
+            ]
         )
         self.bottleneck = ConvBlock(hidden_channels, hidden_channels)
-        self.fuse = ConvBlock(hidden_channels * 2, hidden_channels)
+        self.fuse_blocks = nn.ModuleList([ConvBlock(hidden_channels * 2, hidden_channels) for _ in range(depth)])
         self.out = nn.Conv2d(hidden_channels, channels, 3, padding=1)
-        self.res_scale = nn.Parameter(torch.tensor(float(init_scale)))
+        bounded_init = max(min(float(init_scale) / self.max_scale, 0.99), -0.99)
+        self.raw_res_scale = nn.Parameter(torch.tensor(math.atanh(bounded_init)))
 
     def forward(self, x: Tensor) -> Tensor:
-        skip = self.enc(x)
-        low = self.bottleneck(self.down(skip))
-        up = F.interpolate(low, size=skip.shape[-2:], mode="bilinear", align_corners=False)
-        delta = self.out(self.fuse(torch.cat([up, skip], dim=1)))
-        return x + self.res_scale * delta
+        skips = []
+        cur = x
+        for enc, down in zip(self.enc_blocks, self.down_blocks):
+            skip = enc(cur)
+            skips.append(skip)
+            cur = down(skip)
+
+        cur = self.bottleneck(cur)
+        for skip, fuse in zip(reversed(skips), reversed(self.fuse_blocks)):
+            cur = F.interpolate(cur, size=skip.shape[-2:], mode="bilinear", align_corners=False)
+            cur = fuse(torch.cat([cur, skip], dim=1))
+
+        delta = torch.tanh(self.out(cur)) * self.delta_bound
+        res_scale = torch.tanh(self.raw_res_scale) * self.max_scale
+        return x + res_scale * delta
 
 
 class UnfoldingStep(nn.Module):
@@ -257,6 +293,9 @@ class UnfoldingStep(nn.Module):
         use_sam_lite: bool = False,
         use_unet_prior: bool = False,
         unet_prior_init_scale: float = 0.1,
+        unet_prior_depth: int = 1,
+        unet_prior_max_scale: float = 0.25,
+        unet_prior_delta_bound: float = 1.0,
     ):
         super().__init__()
         self.core = core
@@ -270,7 +309,13 @@ class UnfoldingStep(nn.Module):
         out_padding = out_kernel_size // 2
         if self.use_sam_lite:
             self.sam_prior = (
-                TinyUNetPrior(channels=h_dim, init_scale=unet_prior_init_scale)
+                TinyUNetPrior(
+                    channels=h_dim,
+                    init_scale=unet_prior_init_scale,
+                    depth=unet_prior_depth,
+                    max_scale=unet_prior_max_scale,
+                    delta_bound=unet_prior_delta_bound,
+                )
                 if use_unet_prior
                 else nn.Identity()
             )
@@ -492,6 +537,9 @@ class CURESAMUNet(_RestorationBase):
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
         unet_prior_init_scale: float = 0.1,
+        unet_prior_depth: int = 1,
+        unet_prior_max_scale: float = 0.25,
+        unet_prior_delta_bound: float = 1.0,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 4 + d_dim
@@ -511,6 +559,9 @@ class CURESAMUNet(_RestorationBase):
                     use_sam_lite=True,
                     use_unet_prior=True,
                     unet_prior_init_scale=unet_prior_init_scale,
+                    unet_prior_depth=unet_prior_depth,
+                    unet_prior_max_scale=unet_prior_max_scale,
+                    unet_prior_delta_bound=unet_prior_delta_bound,
                 )
                 for _ in range(stages)
             ]
