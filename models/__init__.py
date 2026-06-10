@@ -10,7 +10,7 @@ from .dgunet import DGUNet
 
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "dgunet": DGUNet,
-    "cure_sam_unet": CURESAMUNet,
+    "cure": CURESAMUNet,
 }
 
 
