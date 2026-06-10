@@ -1,21 +1,16 @@
-# CURE Deraining Experiments
+# CURE Deraining
 
-This repository now contains a small image-restoration experiment framework for
-deraining. It is intentionally registry-based so future DUN/DGUNet variants can
-bring their own model class and loss without changing the training loop.
+Image deraining using Continuous-time Unfolding with Restoration (CURE).
 
 ## Layout
 
-- `dataset.py`: paired LQ/HQ image dataset for Rain100L-style folders.
-- `models/`: model registry. `dgunet` is the DGUNet deraining baseline adapted
-  from the official CVPR 2022 repository. `cure`, `shared_ssm`, and
-  `shared_film` are compact continuous-unfolding variants for `docs/method.md`.
-- `losses.py`: extensible loss registry with single-output and multi-stage
-  output support.
-- `engine/trainer.py`: shared train/eval loops.
-- `train.py`: config-driven training entry point.
-- `evaluate.py`: checkpoint evaluation entry point.
-- `configs/derain_dgunet.json`: Rain100L DGUNet baseline config.
+- `dataset.py` — paired LQ/HQ image dataset for Rain100L-style folders.
+- `models/` — model registry (`cure_sam_unet` for CURE, `dgunet` for baseline).
+- `losses.py` — extensible loss registry.
+- `engine/trainer.py` — shared train/eval loops.
+- `train.py` — config-driven training entry point.
+- `evaluate.py` — checkpoint evaluation entry point.
+- `configs/` — experiment configurations.
 
 ## Data
 
@@ -29,18 +24,22 @@ data/Rain100L/
 
 ## Run
 
+Train CURE (best model, test PSNR ≈ 36.6 on Rain100L):
+
 ```bash
-python train.py --config configs/derain_dgunet.json
-python evaluate.py --checkpoint runs/derain_dgunet_rain100l/best.pt --split test
+python train.py --config configs/derain_cure_sam_unet2_hinca_implicit.json
 ```
 
-Continuous-time exponential unfolding variants:
+Train DGUNet baseline:
 
 ```bash
-python train.py --config configs/derain_cure_implicit.json
-python train.py --config configs/derain_shared_ssm_implicit.json
-python train.py --config configs/derain_shared_film_implicit.json
-python evaluate.py --checkpoint runs/derain_shared_film_implicit_rain100l/best.pt --split test
+python train.py --config configs/derain_dgunet.json
+```
+
+Evaluate:
+
+```bash
+python evaluate.py --checkpoint runs/<experiment>/best.pt --split test
 ```
 
 Training writes a machine-readable log to each run directory:
@@ -48,10 +47,6 @@ Training writes a machine-readable log to each run directory:
 ```text
 runs/<experiment>/train_log.jsonl
 ```
-
-Each validation epoch records `lr`, `train`, `val`, `best_psnr`, `improved`,
-`epoch_seconds`, and total elapsed time. The final test pass appends a
-`phase: "test"` record.
 
 ## Extending
 

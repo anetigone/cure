@@ -777,19 +777,3 @@ class CUREDUN(_RestorationBase):
             h_dim=h_dim,
             return_dict=return_dict,
         )
-
-
-def compute_loss(model: nn.Module, y: Tensor, gt: Tensor, lambda_step: float = 0.05) -> tuple[Tensor, dict[str, float]]:
-    output = model(y)
-    if isinstance(output, dict):
-        x_hat = output["pred"]
-        trajectory = output.get("trajectory", [y, x_hat])
-    else:
-        x_hat, trajectory = model(y, return_traj=True)
-
-    rec = F.l1_loss(x_hat, gt)
-    step = x_hat.new_tensor(0.0)
-    if len(trajectory) > 1:
-        step = torch.stack([F.l1_loss(cur, prev) for prev, cur in zip(trajectory[:-1], trajectory[1:])]).mean()
-    loss = rec + lambda_step * step
-    return loss, {"rec": float(rec.detach()), "step": float(step.detach())}
