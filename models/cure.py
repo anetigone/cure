@@ -22,6 +22,101 @@ class ConvBlock(nn.Module):
         return self.net(x)
 
 
+class ChannelAttention(nn.Module):
+    def __init__(self, channels: int, reduction: int = 8):
+        super().__init__()
+        hidden = max(channels // reduction, 1)
+        self.net = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(channels, hidden, 1),
+            nn.GELU(),
+            nn.Conv2d(hidden, channels, 1),
+            nn.Sigmoid(),
+        )
+
+    def forward(self, x: Tensor) -> Tensor:
+        return x * self.net(x)
+
+
+class HINCAConvBlock(nn.Module):
+    def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3):
+        super().__init__()
+        padding = kernel_size // 2
+        self.conv1 = nn.Conv2d(in_channels, out_channels, kernel_size, padding=padding)
+        self.conv2 = nn.Conv2d(out_channels, out_channels, kernel_size, padding=padding)
+        self.act = nn.GELU()
+        norm_channels = out_channels // 2
+        self.norm = nn.InstanceNorm2d(norm_channels, affine=True) if norm_channels > 0 else nn.Identity()
+        self.ca = ChannelAttention(out_channels)
+        self.skip = nn.Identity() if in_channels == out_channels else nn.Conv2d(in_channels, out_channels, 1)
+
+    def forward(self, x: Tensor) -> Tensor:
+        out = self.conv1(x)
+        if isinstance(self.norm, nn.InstanceNorm2d):
+            left, right = torch.split(out, [out.shape[1] // 2, out.shape[1] - out.shape[1] // 2], dim=1)
+            out = torch.cat([self.norm(left), right], dim=1)
+        out = self.act(out)
+        out = self.ca(self.conv2(out))
+        return self.skip(x) + out
+
+
+def make_prior_block(kind: str, in_channels: int, out_channels: int, kernel_size: int = 3) -> nn.Module:
+    kind = kind.lower()
+    if kind in {"conv", "plain"}:
+        return ConvBlock(in_channels, out_channels, kernel_size)
+    if kind in {"hinca", "hin_ca", "hin-ca"}:
+        return HINCAConvBlock(in_channels, out_channels, kernel_size)
+    raise ValueError(f"Unknown prior block type: {kind}")
+
+
+class ImageResBlock(nn.Module):
+    def __init__(self, channels: int = 3, hidden_channels: int = 32, kernel_size: int = 3):
+        super().__init__()
+        padding = kernel_size // 2
+        last = nn.Conv2d(hidden_channels, channels, kernel_size, padding=padding)
+        nn.init.zeros_(last.weight)
+        nn.init.zeros_(last.bias)
+        self.body = nn.Sequential(
+            nn.Conv2d(channels, hidden_channels, kernel_size, padding=padding),
+            nn.GELU(),
+            last,
+        )
+
+    def forward(self, x: Tensor) -> Tensor:
+        return x + self.body(x)
+
+
+class IdentityPreStep(nn.Module):
+    def forward(self, x: Tensor, y: Tensor) -> Tensor:
+        return x
+
+
+class GDMPreStep(nn.Module):
+    """DGUNet-style learnable image-domain data-consistency pre-step."""
+
+    def __init__(
+        self,
+        image_channels: int = 3,
+        hidden_dim: int = 32,
+        kernel_size: int = 3,
+        init_step: float = 0.5,
+        max_step: float = 1.0,
+    ):
+        super().__init__()
+        if max_step <= 0.0:
+            raise ValueError(f"GDMPreStep max_step must be > 0, got {max_step}.")
+        self.phi = ImageResBlock(image_channels, hidden_dim, kernel_size)
+        self.phit = ImageResBlock(image_channels, hidden_dim, kernel_size)
+        self.max_step = float(max_step)
+        bounded_init = max(min(float(init_step) / self.max_step, 0.99), -0.99)
+        self.raw_step = nn.Parameter(torch.tensor(math.atanh(bounded_init)))
+
+    def forward(self, x: Tensor, y: Tensor) -> Tensor:
+        residual = self.phi(x) - y
+        step = torch.tanh(self.raw_step) * self.max_step
+        return x - step * self.phit(residual)
+
+
 def physics_gradient(x: Tensor, y: Tensor) -> Tensor:
     return x - y
 
@@ -223,6 +318,7 @@ class TinyUNetPrior(nn.Module):
         depth: int = 1,
         max_scale: float = 0.25,
         delta_bound: float = 1.0,
+        block_type: str = "conv",
     ):
         super().__init__()
         if depth < 1:
@@ -234,7 +330,7 @@ class TinyUNetPrior(nn.Module):
         self.delta_bound = float(delta_bound)
         self.enc_blocks = nn.ModuleList(
             [
-                ConvBlock(channels if level == 0 else hidden_channels, hidden_channels)
+                make_prior_block(block_type, channels if level == 0 else hidden_channels, hidden_channels)
                 for level in range(depth)
             ]
         )
@@ -247,8 +343,10 @@ class TinyUNetPrior(nn.Module):
                 for _ in range(depth)
             ]
         )
-        self.bottleneck = ConvBlock(hidden_channels, hidden_channels)
-        self.fuse_blocks = nn.ModuleList([ConvBlock(hidden_channels * 2, hidden_channels) for _ in range(depth)])
+        self.bottleneck = make_prior_block(block_type, hidden_channels, hidden_channels)
+        self.fuse_blocks = nn.ModuleList(
+            [make_prior_block(block_type, hidden_channels * 2, hidden_channels) for _ in range(depth)]
+        )
         self.out = nn.Conv2d(hidden_channels, channels, 3, padding=1)
         bounded_init = max(min(float(init_scale) / self.max_scale, 0.99), -0.99)
         self.raw_res_scale = nn.Parameter(torch.tensor(math.atanh(bounded_init)))
@@ -296,11 +394,28 @@ class UnfoldingStep(nn.Module):
         unet_prior_depth: int = 1,
         unet_prior_max_scale: float = 0.25,
         unet_prior_delta_bound: float = 1.0,
+        unet_prior_block_type: str = "conv",
+        use_gdm_prestep: bool = False,
+        gdm_hidden_dim: int = 32,
+        gdm_kernel_size: int = 3,
+        gdm_init_step: float = 0.5,
+        gdm_max_step: float = 1.0,
     ):
         super().__init__()
         self.core = core
         self.uses_sam_feedback = sam_feedback_dim > 0
         self.use_sam_lite = use_sam_lite
+        self.gdm_prestep = (
+            GDMPreStep(
+                image_channels=image_channels,
+                hidden_dim=gdm_hidden_dim,
+                kernel_size=gdm_kernel_size,
+                init_step=gdm_init_step,
+                max_step=gdm_max_step,
+            )
+            if use_gdm_prestep
+            else IdentityPreStep()
+        )
         self.fx = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
         self.fy = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
         self.fg = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
@@ -315,6 +430,7 @@ class UnfoldingStep(nn.Module):
                     depth=unet_prior_depth,
                     max_scale=unet_prior_max_scale,
                     delta_bound=unet_prior_delta_bound,
+                    block_type=unet_prior_block_type,
                 )
                 if use_unet_prior
                 else nn.Identity()
@@ -355,8 +471,9 @@ class UnfoldingStep(nn.Module):
         h: Tensor,
         sam_feedback: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
-        g = self.dc_field(x, y, d)
-        features = [self.fx(x), self.fy(y), self.fg(g), d]
+        x_dc = self.gdm_prestep(x, y)
+        g = self.dc_field(x_dc, y, d)
+        features = [self.fx(x_dc), self.fy(y), self.fg(g), d]
         if self.uses_sam_feedback:
             if sam_feedback is None:
                 sam_feedback = h.new_zeros(h.shape)
@@ -365,10 +482,10 @@ class UnfoldingStep(nn.Module):
         h_next, update_features = self.core(h, u)
         if self.use_sam_lite:
             update_features = self.sam_prior(update_features)
-            next_feedback, x_next = self.sam_lite(update_features, x)
+            next_feedback, x_next = self.sam_lite(update_features, x_dc)
         else:
             dx = self.out_head(update_features)
-            x_next = x + dx
+            x_next = x_dc + dx
             next_feedback = sam_feedback
         d_next = self.deg_update(x_next, x, y, d)
         if self.use_sam_lite:
@@ -446,6 +563,11 @@ class CURE(_RestorationBase):
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
+        use_gdm_prestep: bool = False,
+        gdm_hidden_dim: int = 32,
+        gdm_kernel_size: int = 3,
+        gdm_init_step: float = 0.5,
+        gdm_max_step: float = 1.0,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 3 + d_dim
@@ -461,6 +583,11 @@ class CURE(_RestorationBase):
                     implicit_field_hidden_dim=implicit_field_hidden_dim,
                     implicit_field_kernel_size=implicit_field_kernel_size,
                     implicit_field_init_scale=implicit_field_init_scale,
+                    use_gdm_prestep=use_gdm_prestep,
+                    gdm_hidden_dim=gdm_hidden_dim,
+                    gdm_kernel_size=gdm_kernel_size,
+                    gdm_init_step=gdm_init_step,
+                    gdm_max_step=gdm_max_step,
                 )
                 for _ in range(stages)
             ]
@@ -490,6 +617,11 @@ class CURESAMLite(_RestorationBase):
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
+        use_gdm_prestep: bool = False,
+        gdm_hidden_dim: int = 32,
+        gdm_kernel_size: int = 3,
+        gdm_init_step: float = 0.5,
+        gdm_max_step: float = 1.0,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 4 + d_dim
@@ -507,6 +639,11 @@ class CURESAMLite(_RestorationBase):
                     implicit_field_init_scale=implicit_field_init_scale,
                     sam_feedback_dim=h_dim,
                     use_sam_lite=True,
+                    use_gdm_prestep=use_gdm_prestep,
+                    gdm_hidden_dim=gdm_hidden_dim,
+                    gdm_kernel_size=gdm_kernel_size,
+                    gdm_init_step=gdm_init_step,
+                    gdm_max_step=gdm_max_step,
                 )
                 for _ in range(stages)
             ]
@@ -540,6 +677,12 @@ class CURESAMUNet(_RestorationBase):
         unet_prior_depth: int = 1,
         unet_prior_max_scale: float = 0.25,
         unet_prior_delta_bound: float = 1.0,
+        unet_prior_block_type: str = "conv",
+        use_gdm_prestep: bool = False,
+        gdm_hidden_dim: int = 32,
+        gdm_kernel_size: int = 3,
+        gdm_init_step: float = 0.5,
+        gdm_max_step: float = 1.0,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 4 + d_dim
@@ -562,6 +705,12 @@ class CURESAMUNet(_RestorationBase):
                     unet_prior_depth=unet_prior_depth,
                     unet_prior_max_scale=unet_prior_max_scale,
                     unet_prior_delta_bound=unet_prior_delta_bound,
+                    unet_prior_block_type=unet_prior_block_type,
+                    use_gdm_prestep=use_gdm_prestep,
+                    gdm_hidden_dim=gdm_hidden_dim,
+                    gdm_kernel_size=gdm_kernel_size,
+                    gdm_init_step=gdm_init_step,
+                    gdm_max_step=gdm_max_step,
                 )
                 for _ in range(stages)
             ]
@@ -591,6 +740,11 @@ class CUREDUN(_RestorationBase):
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
         implicit_field_init_scale: float = 0.1,
+        use_gdm_prestep: bool = False,
+        gdm_hidden_dim: int = 32,
+        gdm_kernel_size: int = 3,
+        gdm_init_step: float = 0.5,
+        gdm_max_step: float = 1.0,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 3 + d_dim
@@ -606,6 +760,11 @@ class CUREDUN(_RestorationBase):
                     implicit_field_hidden_dim=implicit_field_hidden_dim,
                     implicit_field_kernel_size=implicit_field_kernel_size,
                     implicit_field_init_scale=implicit_field_init_scale,
+                    use_gdm_prestep=use_gdm_prestep,
+                    gdm_hidden_dim=gdm_hidden_dim,
+                    gdm_kernel_size=gdm_kernel_size,
+                    gdm_init_step=gdm_init_step,
+                    gdm_max_step=gdm_max_step,
                 )
                 for _ in range(stages)
             ]
