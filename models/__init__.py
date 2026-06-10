@@ -5,7 +5,7 @@ from typing import Any
 from torch import nn
 
 from .dgunet import DGUNet
-from .cure import CURE, CUREDUN, CURESAMLite
+from .cure import CURE, CUREDUN, CURESAMLite, CURESAMUNet
 from .shared_ssm import SharedDUN, SharedFiLM, SharedSSM
 
 
@@ -14,6 +14,7 @@ MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "cure": CURE,
     "cure_dun": CUREDUN,
     "cure_sam_lite": CURESAMLite,
+    "cure_sam_unet": CURESAMUNet,
     "shared_ssm": SharedSSM,
     "shared_film": SharedFiLM,
     "shared_dun": SharedDUN,
@@ -41,6 +42,7 @@ __all__ = [
     "CURE",
     "CUREDUN",
     "CURESAMLite",
+    "CURESAMUNet",
     "DGUNet",
     "SharedDUN",
     "SharedFiLM",

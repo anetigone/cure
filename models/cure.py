@@ -211,6 +211,30 @@ class SAMLite(nn.Module):
         return feedback, image
 
 
+class TinyUNetPrior(nn.Module):
+    """One-level U-Net prior over latent update features."""
+
+    def __init__(self, channels: int, hidden_channels: int | None = None, init_scale: float = 0.1):
+        super().__init__()
+        hidden_channels = hidden_channels or channels
+        self.enc = ConvBlock(channels, hidden_channels)
+        self.down = nn.Sequential(
+            nn.Conv2d(hidden_channels, hidden_channels, 3, stride=2, padding=1),
+            nn.GELU(),
+        )
+        self.bottleneck = ConvBlock(hidden_channels, hidden_channels)
+        self.fuse = ConvBlock(hidden_channels * 2, hidden_channels)
+        self.out = nn.Conv2d(hidden_channels, channels, 3, padding=1)
+        self.res_scale = nn.Parameter(torch.tensor(float(init_scale)))
+
+    def forward(self, x: Tensor) -> Tensor:
+        skip = self.enc(x)
+        low = self.bottleneck(self.down(skip))
+        up = F.interpolate(low, size=skip.shape[-2:], mode="bilinear", align_corners=False)
+        delta = self.out(self.fuse(torch.cat([up, skip], dim=1)))
+        return x + self.res_scale * delta
+
+
 class UnfoldingStep(nn.Module):
     def __init__(
         self,
@@ -231,6 +255,8 @@ class UnfoldingStep(nn.Module):
         implicit_field_init_scale: float = 0.1,
         sam_feedback_dim: int = 0,
         use_sam_lite: bool = False,
+        use_unet_prior: bool = False,
+        unet_prior_init_scale: float = 0.1,
     ):
         super().__init__()
         self.core = core
@@ -243,6 +269,11 @@ class UnfoldingStep(nn.Module):
             self.fsam = ConvBlock(sam_feedback_dim, feat_dim, kernel_size=feature_kernel_size)
         out_padding = out_kernel_size // 2
         if self.use_sam_lite:
+            self.sam_prior = (
+                TinyUNetPrior(channels=h_dim, init_scale=unet_prior_init_scale)
+                if use_unet_prior
+                else nn.Identity()
+            )
             self.sam_lite = SAMLite(h_dim=h_dim, image_channels=image_channels, kernel_size=out_kernel_size)
         else:
             self.out_head = nn.Sequential(
@@ -288,6 +319,7 @@ class UnfoldingStep(nn.Module):
         u = torch.cat(features, dim=1)
         h_next, update_features = self.core(h, u)
         if self.use_sam_lite:
+            update_features = self.sam_prior(update_features)
             next_feedback, x_next = self.sam_lite(update_features, x)
         else:
             dx = self.out_head(update_features)
@@ -430,6 +462,55 @@ class CURESAMLite(_RestorationBase):
                     implicit_field_init_scale=implicit_field_init_scale,
                     sam_feedback_dim=h_dim,
                     use_sam_lite=True,
+                )
+                for _ in range(stages)
+            ]
+        )
+        super().__init__(
+            steps=steps,
+            stages=stages,
+            image_channels=image_channels,
+            d_dim=d_dim,
+            h_dim=h_dim,
+            return_dict=return_dict,
+        )
+
+
+class CURESAMUNet(_RestorationBase):
+    """CURE SAM-lite variant with a one-level U-Net prior before image feedback."""
+
+    def __init__(
+        self,
+        stages: int = 3,
+        image_channels: int = 3,
+        d_dim: int = 16,
+        feat_dim: int = 32,
+        h_dim: int = 64,
+        ssm_kernel_size: int = 3,
+        dc_field_type: str = "explicit",
+        implicit_field_hidden_dim: int = 32,
+        implicit_field_kernel_size: int = 3,
+        implicit_field_init_scale: float = 0.1,
+        unet_prior_init_scale: float = 0.1,
+        return_dict: bool = True,
+    ):
+        u_dim = feat_dim * 4 + d_dim
+        steps = nn.ModuleList(
+            [
+                UnfoldingStep(
+                    core=ExpSSMBlock(h_dim=h_dim, u_dim=u_dim, kernel_size=ssm_kernel_size),
+                    image_channels=image_channels,
+                    d_dim=d_dim,
+                    feat_dim=feat_dim,
+                    h_dim=h_dim,
+                    dc_field_type=dc_field_type,
+                    implicit_field_hidden_dim=implicit_field_hidden_dim,
+                    implicit_field_kernel_size=implicit_field_kernel_size,
+                    implicit_field_init_scale=implicit_field_init_scale,
+                    sam_feedback_dim=h_dim,
+                    use_sam_lite=True,
+                    use_unet_prior=True,
+                    unet_prior_init_scale=unet_prior_init_scale,
                 )
                 for _ in range(stages)
             ]
