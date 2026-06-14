@@ -17,10 +17,9 @@ def split_dataset(
     lq_dir: str = "lq",
     hq_dir: str = "hq",
     crop_size: int = 256,
-    augment: bool = False,
 ) -> tuple[SubsetDataset, SubsetDataset, SubsetDataset]:
     """Split a PairedDataset into train/val/test by ratios."""
-    train_transform = make_paired_random_crop(crop_size, augment=augment)
+    train_transform = make_paired_random_crop(crop_size)
     full = PairedDataset(root, lq_dir=lq_dir, hq_dir=hq_dir, transform=train_transform)
     n = len(full)
     n_train = round(n * ratios[0])

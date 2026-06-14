@@ -132,7 +132,6 @@ def make_loaders(config: dict[str, Any]) -> tuple[DataLoader, DataLoader, DataLo
         lq_dir=data_cfg.get("lq_dir", "lq"),
         hq_dir=data_cfg.get("hq_dir", "hq"),
         crop_size=int(data_cfg.get("crop_size", 256)),
-        augment=bool(data_cfg.get("augment", False)),
     )
 
     train_cfg = config.get("train", {})
