@@ -55,6 +55,32 @@ class CharbonnierLoss(nn.Module):
         return torch.mean(torch.sqrt(diff * diff + self.eps * self.eps))
 
 
+@register_loss("edge")
+class EdgeLoss(nn.Module):
+    def __init__(self, eps: float = 1e-3):
+        super().__init__()
+        kernel_1d = torch.tensor([[0.05, 0.25, 0.4, 0.25, 0.05]], dtype=torch.float32)
+        kernel_2d = torch.matmul(kernel_1d.t(), kernel_1d)
+        self.register_buffer("kernel", kernel_2d.view(1, 1, 5, 5).repeat(3, 1, 1, 1))
+        self.loss = CharbonnierLoss(eps=eps)
+
+    def conv_gauss(self, img: Tensor) -> Tensor:
+        kernel = self.kernel.to(dtype=img.dtype, device=img.device)
+        img = F.pad(img, (2, 2, 2, 2), mode="replicate")
+        return F.conv2d(img, kernel, groups=img.shape[1])
+
+    def laplacian_kernel(self, img: Tensor) -> Tensor:
+        filtered = self.conv_gauss(img)
+        down = filtered[:, :, ::2, ::2]
+        up = torch.zeros_like(filtered)
+        up[:, :, ::2, ::2] = down * 4.0
+        return img - self.conv_gauss(up)
+
+    def forward(self, output: Tensor | list[Tensor], target: Tensor, batch: dict[str, Any] | None = None) -> Tensor:
+        pred = final_prediction(output)
+        return self.loss(self.laplacian_kernel(pred), self.laplacian_kernel(target), batch)
+
+
 @register_loss("multi_stage")
 class MultiStageLoss(nn.Module):
     """Apply a base loss to every model output, with optional stage weights."""
@@ -124,19 +150,25 @@ class ContinuousUnfoldingLoss(nn.Module):
         lambda_step: float = 0.01,
         lambda_dc_field: float = 0.0,
         lambda_stage_rec: float = 0.0,
+        lambda_edge_rec: float = 0.0,
         stage_decay: float = 0.8,
         rec: dict[str, Any] | None = None,
+        edge: dict[str, Any] | None = None,
     ):
         super().__init__()
         self.lambda_step = lambda_step
         self.lambda_dc_field = lambda_dc_field
         self.lambda_stage_rec = lambda_stage_rec
+        self.lambda_edge_rec = lambda_edge_rec
         self.stage_decay = stage_decay
         self.rec = build_loss(rec or {"name": "charbonnier", "args": {"eps": 1e-3}})
+        self.edge = build_loss(edge or {"name": "edge", "args": {"eps": 1e-3}})
 
     def forward(self, output: Tensor | dict[str, Any], target: Tensor, batch: dict[str, Any] | None = None) -> Tensor:
         pred = final_prediction(output)
         total = self.rec(pred, target, batch)
+        if self.lambda_edge_rec > 0.0:
+            total = total + self.lambda_edge_rec * self.edge(pred, target, batch)
 
         if isinstance(output, dict):
             trajectory = output.get("trajectory", [])

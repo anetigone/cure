@@ -35,6 +35,7 @@ def main() -> None:
         lq_dir=data_cfg.get("lq_dir", "lq"),
         hq_dir=data_cfg.get("hq_dir", "hq"),
         crop_size=int(data_cfg.get("crop_size", 256)),
+        augment=bool(data_cfg.get("augment", False)),
     )
     dataset = val_ds if args.split == "val" else test_ds
     loader = DataLoader(dataset, batch_size=1, shuffle=False, num_workers=int(data_cfg.get("num_workers", 0)))
