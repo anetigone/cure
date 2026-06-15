@@ -74,6 +74,31 @@ def make_prior_block(kind: str, in_channels: int, out_channels: int, kernel_size
     raise ValueError(f"Unknown prior block type: {kind}")
 
 
+class DegradationSFT(nn.Module):
+    """Stable spatial feature transform conditioned on the degradation map."""
+
+    def __init__(self, d_dim: int, channels: int, hidden_dim: int | None = None, init_scale: float = 0.1):
+        super().__init__()
+        hidden_dim = hidden_dim or max(d_dim, channels // 2, 1)
+        self.net = nn.Sequential(
+            nn.Conv2d(d_dim, hidden_dim, 3, padding=1),
+            nn.GELU(),
+            nn.Conv2d(hidden_dim, channels * 2, 3, padding=1),
+        )
+        self.scale = nn.Parameter(torch.tensor(float(init_scale)))
+        nn.init.zeros_(self.net[-1].weight)
+        nn.init.zeros_(self.net[-1].bias)
+
+    def forward(self, x: Tensor, d: Tensor | None) -> Tensor:
+        if d is None:
+            return x
+        if d.shape[-2:] != x.shape[-2:]:
+            d = F.interpolate(d, size=x.shape[-2:], mode="bilinear", align_corners=False)
+        gamma, beta = self.net(d).chunk(2, dim=1)
+        modulation = x * torch.tanh(gamma) + torch.tanh(beta)
+        return x + self.scale * modulation
+
+
 # ---------------------------------------------------------------------------
 # Data-consistency field
 # ---------------------------------------------------------------------------
@@ -258,15 +283,25 @@ class TinyUNetPrior(nn.Module):
         max_scale: float = 0.25,
         delta_bound: float = 1.0,
         block_type: str = "conv",
+        condition_type: str = "none",
+        d_dim: int | None = None,
+        sft_hidden_dim: int | None = None,
+        sft_init_scale: float = 0.1,
     ):
         super().__init__()
         if depth < 1:
             raise ValueError(f"TinyUNetPrior depth must be >= 1, got {depth}.")
         if max_scale <= 0.0:
             raise ValueError(f"TinyUNetPrior max_scale must be > 0, got {max_scale}.")
+        condition_type = condition_type.lower()
+        if condition_type not in {"none", "sft"}:
+            raise ValueError(f"Unknown TinyUNetPrior condition_type: {condition_type}")
+        if condition_type == "sft" and d_dim is None:
+            raise ValueError("TinyUNetPrior with condition_type='sft' requires d_dim.")
         hidden_channels = hidden_channels or channels
         self.max_scale = float(max_scale)
         self.delta_bound = float(delta_bound)
+        self.condition_type = condition_type
         self.enc_blocks = nn.ModuleList(
             [
                 make_prior_block(block_type, channels if level == 0 else hidden_channels, hidden_channels)
@@ -286,22 +321,42 @@ class TinyUNetPrior(nn.Module):
         self.fuse_blocks = nn.ModuleList(
             [make_prior_block(block_type, hidden_channels * 2, hidden_channels) for _ in range(depth)]
         )
+        if condition_type == "sft":
+            self.enc_sfts = nn.ModuleList(
+                [DegradationSFT(d_dim, hidden_channels, sft_hidden_dim, sft_init_scale) for _ in range(depth)]
+            )
+            self.bottleneck_sft = DegradationSFT(d_dim, hidden_channels, sft_hidden_dim, sft_init_scale)
+            self.fuse_sfts = nn.ModuleList(
+                [DegradationSFT(d_dim, hidden_channels, sft_hidden_dim, sft_init_scale) for _ in range(depth)]
+            )
+        else:
+            self.enc_sfts = nn.ModuleList([nn.Identity() for _ in range(depth)])
+            self.bottleneck_sft = nn.Identity()
+            self.fuse_sfts = nn.ModuleList([nn.Identity() for _ in range(depth)])
         self.out = nn.Conv2d(hidden_channels, channels, 3, padding=1)
         bounded_init = max(min(float(init_scale) / self.max_scale, 0.99), -0.99)
         self.raw_res_scale = nn.Parameter(torch.tensor(math.atanh(bounded_init)))
 
-    def forward(self, x: Tensor) -> Tensor:
+    def _condition(self, layer: nn.Module, x: Tensor, d: Tensor | None) -> Tensor:
+        if isinstance(layer, DegradationSFT):
+            return layer(x, d)
+        return layer(x)
+
+    def forward(self, x: Tensor, d: Tensor | None = None) -> Tensor:
         skips = []
         cur = x
-        for enc, down in zip(self.enc_blocks, self.down_blocks):
+        for enc, sft, down in zip(self.enc_blocks, self.enc_sfts, self.down_blocks):
             skip = enc(cur)
+            skip = self._condition(sft, skip, d)
             skips.append(skip)
             cur = down(skip)
 
         cur = self.bottleneck(cur)
-        for skip, fuse in zip(reversed(skips), reversed(self.fuse_blocks)):
+        cur = self._condition(self.bottleneck_sft, cur, d)
+        for skip, fuse, sft in zip(reversed(skips), reversed(self.fuse_blocks), reversed(self.fuse_sfts)):
             cur = F.interpolate(cur, size=skip.shape[-2:], mode="bilinear", align_corners=False)
             cur = fuse(torch.cat([cur, skip], dim=1))
+            cur = self._condition(sft, cur, d)
 
         delta = torch.tanh(self.out(cur)) * self.delta_bound
         res_scale = torch.tanh(self.raw_res_scale) * self.max_scale
@@ -322,6 +377,7 @@ class UnfoldingStep(nn.Module):
         feat_dim: int = 32,
         h_dim: int = 64,
         feature_kernel_size: int = 3,
+        feature_block_type: str = "hinca",
         out_kernel_size: int = 3,
         degrad_update_hidden_dim: int = 32,
         degrad_update_kernel_size: int = 3,
@@ -335,14 +391,17 @@ class UnfoldingStep(nn.Module):
         unet_prior_max_scale: float = 0.25,
         unet_prior_delta_bound: float = 1.0,
         unet_prior_block_type: str = "conv",
+        unet_prior_condition_type: str = "none",
+        unet_prior_sft_hidden_dim: int | None = None,
+        unet_prior_sft_init_scale: float = 0.1,
         sam_feedback_dim: int = 64,
     ):
         super().__init__()
         # Feature projections: x, y, g, sam_feedback → feat_dim each
-        self.fx = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
-        self.fy = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
-        self.fg = ConvBlock(image_channels, feat_dim, kernel_size=feature_kernel_size)
-        self.fsam = ConvBlock(sam_feedback_dim, feat_dim, kernel_size=feature_kernel_size)
+        self.fx = make_prior_block(feature_block_type, image_channels, feat_dim, kernel_size=feature_kernel_size)
+        self.fy = make_prior_block(feature_block_type, image_channels, feat_dim, kernel_size=feature_kernel_size)
+        self.fg = make_prior_block(feature_block_type, image_channels, feat_dim, kernel_size=feature_kernel_size)
+        self.fsam = make_prior_block(feature_block_type, sam_feedback_dim, feat_dim, kernel_size=feature_kernel_size)
 
         # Core SSM transition
         self.core = core
@@ -355,6 +414,10 @@ class UnfoldingStep(nn.Module):
             max_scale=unet_prior_max_scale,
             delta_bound=unet_prior_delta_bound,
             block_type=unet_prior_block_type,
+            condition_type=unet_prior_condition_type,
+            d_dim=d_dim,
+            sft_hidden_dim=unet_prior_sft_hidden_dim,
+            sft_init_scale=unet_prior_sft_init_scale,
         )
         self.sam_lite = SAMLite(h_dim=h_dim, image_channels=image_channels, kernel_size=out_kernel_size)
 
@@ -396,7 +459,7 @@ class UnfoldingStep(nn.Module):
         g = self.dc_field(x, y, d)
         u = torch.cat([self.fx(x), self.fy(y), self.fg(g), d, self.fsam(sam_feedback)], dim=1)
         h_next, update_features = self.core(h, u)
-        update_features = self.sam_prior(update_features)
+        update_features = self.sam_prior(update_features, d)
         next_feedback, x_next = self.sam_lite(update_features, x)
         d_next = self.deg_update(x_next, x, y, d)
         return x_next, d_next, h_next, g, next_feedback
@@ -470,6 +533,7 @@ class CURE(_RestorationBase):
         feat_dim: int = 32,
         h_dim: int = 64,
         ssm_kernel_size: int = 3,
+        feature_block_type: str = "hinca",
         dc_field_type: str = "explicit",
         implicit_field_hidden_dim: int = 32,
         implicit_field_kernel_size: int = 3,
@@ -479,6 +543,9 @@ class CURE(_RestorationBase):
         unet_prior_max_scale: float = 0.25,
         unet_prior_delta_bound: float = 1.0,
         unet_prior_block_type: str = "conv",
+        unet_prior_condition_type: str = "none",
+        unet_prior_sft_hidden_dim: int | None = None,
+        unet_prior_sft_init_scale: float = 0.1,
         return_dict: bool = True,
     ):
         u_dim = feat_dim * 4 + d_dim  # fx + fy + fg + d + fsam
@@ -490,6 +557,7 @@ class CURE(_RestorationBase):
                     d_dim=d_dim,
                     feat_dim=feat_dim,
                     h_dim=h_dim,
+                    feature_block_type=feature_block_type,
                     dc_field_type=dc_field_type,
                     implicit_field_hidden_dim=implicit_field_hidden_dim,
                     implicit_field_kernel_size=implicit_field_kernel_size,
@@ -500,6 +568,9 @@ class CURE(_RestorationBase):
                     unet_prior_max_scale=unet_prior_max_scale,
                     unet_prior_delta_bound=unet_prior_delta_bound,
                     unet_prior_block_type=unet_prior_block_type,
+                    unet_prior_condition_type=unet_prior_condition_type,
+                    unet_prior_sft_hidden_dim=unet_prior_sft_hidden_dim,
+                    unet_prior_sft_init_scale=unet_prior_sft_init_scale,
                 )
                 for _ in range(stages)
             ]

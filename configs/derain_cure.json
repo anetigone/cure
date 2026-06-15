@@ -1,7 +1,7 @@
 {
   "seed": 42,
   "device": "auto",
-  "output_dir": "runs/derain_cure_sam_unet2_hinca_implicit_rain100l",
+  "output_dir": "runs/cure_rain100l",
   "data": {
     "root": "data/Rain100L",
     "lq_dir": "lq",
@@ -19,6 +19,7 @@
       "d_dim": 16,
       "feat_dim": 32,
       "h_dim": 64,
+      "feature_block_type": "conv",
       "dc_field_type": "implicit",
       "implicit_field_hidden_dim": 32,
       "implicit_field_kernel_size": 3,
