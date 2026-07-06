@@ -508,3 +508,36 @@ The key novelty is that the SSM block is not merely inserted as a visual
 backbone. It is the exponential discretization of an optimization-inspired
 restoration dynamics whose data-consistency direction is generated from a
 continuous degradation state and optional physical residual priors.
+
+---
+
+## Shared-Stage Theoretical Variant
+
+For optimization-time analysis, the same `UnfoldingStep` can be shared across
+all stages. The actual recurrent state is
+
+\[
+z_k=(x_k,h_k,d_k,s_k),
+\]
+
+where \(s_k\) is the SAM feedback passed to the next stage. The shared model
+therefore applies one controlled nonlinear transition repeatedly:
+
+\[
+z_{k+1}=T_\theta(z_k;y).
+\]
+
+Positive floors on the SSM decay rate and time step give a uniform
+frozen-input hidden-state contraction
+
+\[
+q_h=\exp(-a_{\min}\Delta_{\min})<1.
+\]
+
+This hidden-state result does not by itself imply convergence of the complete
+CNN--SSM feedback system. A sufficient full-system condition is a nonnegative
+block gain matrix \(M\) satisfying \(\rho(M)<1\). Under that condition, the
+shared transition has a unique fixed point, converges geometrically, and is
+stable to observation perturbations. The full statements, proofs, precise
+assumptions, and validation protocol are provided in
+`docs/shared_stage_theory.md`.
