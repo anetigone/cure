@@ -1,53 +1,161 @@
 # Shared-Stage CURE: Optimization-Time SSM Theory
 
-## 1. Scope
+## 1. What the theory should claim
 
-This note analyzes CURE when one transition module is shared across unfolding
-steps. The state-space model acts along optimization time \(k\), not along a
-one-dimensional scan of image pixels.
+The main theoretical contribution is **not** the zero-order-hold
+discretization, the hidden-state contraction proof, or the small-gain
+fixed-point argument. Those are standard tools from control theory and
+fixed-point network analysis.
 
-The implementation has four recurrent state blocks:
+The contribution is the modeling move:
+
+> CURE places the SSM on the **optimization-time axis** \(k\), shares the same
+> transition across unfolding steps, and treats the SSM state as a persistent
+> solver state. The SSM is therefore the dynamics of the restoration process,
+> not a spatial scan over image pixels.
+
+This gives a different mathematical object from both ordinary \(K\)-stage
+unrolling and SSM/Mamba-style image restoration blocks.
+
+- An unshared unfolded model is a finite composition
+  \(T_{K-1}\circ\cdots\circ T_0\). It has no canonical behavior beyond its
+  trained depth unless new stage maps are specified.
+- A spatial SSM image-restoration block scans pixels, windows, rows, columns,
+  or tokens inside a feature map. Its recurrent index is spatial.
+- Shared-stage CURE defines one controlled transition
+  \(T_\theta(\cdot;y)\) over restoration state and repeatedly applies it along
+  optimization time:
 
 \[
-z_k=(x_k,h_k,d_k,s_k),
+z_{k+1}=T_\theta(z_k;y),\qquad z_k=(x_k,h_k,d_k,s_k).
 \]
 
-where \(x_k\) is the restored image, \(h_k\) is the exponential SSM state,
-\(d_k\) is the degradation state, and \(s_k\) is the SAM feedback feature. The
-observation \(y\) is a constant control input. With stage sharing, inference is
-the repeated application of one nonlinear controlled transition
+Here \(x_k\) is the image estimate, \(h_k\) is the exponential SSM state,
+\(d_k\) is the degradation state, and \(s_k\) is the SAM feedback state. The
+observation \(y\) is a fixed control input.
+
+The theory should therefore be organized around the consequences of this
+optimization-time shared transition. The standard control and DEQ tools should
+be presented as supporting guarantees and certificates, not as novel theorems.
+
+## 2. Shared transition as an optimization-time dynamical system
+
+For fixed observation \(y\), define the state initialization
+
+\[
+z_0=I_\theta(y)=(y,h_0(y),d_0(y),0),
+\]
+
+and write one CURE transition as
 
 \[
 z_{k+1}=T_\theta(z_k;y).
 \]
 
-This distinction matters: an unshared \(K\)-stage network is a finite
-composition \(T_{K-1}\circ\cdots\circ T_0\), whereas a shared-stage network
-defines one dynamical system whose fixed point and behavior beyond the training
-depth are mathematically meaningful.
+The transition computes an implicit data-consistency field
 
-## 2. Exponential hidden-state transition
+\[
+g_k=\mathcal G_\theta(x_k,y,d_k),
+\]
 
-For a fixed stage input \(u_k\), CURE locally freezes the affine dynamics
+forms the optimization-time SSM input
+
+\[
+u_k
+=
+\operatorname{Concat}
+\left(
+\mathcal F_x(x_k),
+\mathcal F_y(y),
+\mathcal F_g(g_k),
+d_k,
+\mathcal F_s(s_k)
+\right),
+\]
+
+updates the hidden SSM state, and then updates the image, degradation state,
+and SAM feedback:
+
+\[
+h_{k+1}
+=
+\bar A_\theta(z_k,y)\odot h_k
++
+\bar b_\theta(z_k,y)\odot v_\theta(z_k,y),
+\]
+
+\[
+(x_{k+1},d_{k+1},s_{k+1})
+=
+\mathcal R_\theta(x_k,h_{k+1},d_k,s_k,y).
+\]
+
+The important point is that \(h_k\) persists across restoration iterations. It
+is not reset for each image row, patch, feature map, or stage. Thus the SSM
+state summarizes the **history of the optimization trajectory**.
+
+### Proposition 1: optimization-time semigroup and depth extension
+
+Assume `shared_stage=true`, so the same map \(T_\theta\) is used at every
+restoration step. Then for any fixed \(y\), any initial state \(z\), and any
+integers \(m,n\geq 0\),
+
+\[
+T_\theta^{m+n}(z;y)
+=
+T_\theta^n(T_\theta^m(z;y);y).
+\]
+
+Consequently, the \(K\)-step CURE output is
+
+\[
+f_K(y)=\pi_x T_\theta^K(I_\theta(y);y),
+\]
+
+and inference at depths \(K+L\), \(K+2L\), or any other larger depth is defined
+without introducing new parameters.
+
+For an unshared \(K\)-stage model,
+
+\[
+z_K=T_{K-1}\circ\cdots\circ T_0(z_0;y),
+\]
+
+there is in general no parameter-free definition of \(z_{K+1}\). Moreover, the
+map applied after state \(z_m\) is \(T_m\), not a time-independent
+\(T_\theta\), so the future evolution depends on the absolute stage index.
+
+**Proof.** The shared-stage result is the semigroup law of repeated composition
+of the same map. The unshared statement follows because the composition uses a
+different map at each stage; a transition after stage \(K-1\) is undefined
+unless an additional map is supplied. \(\square\)
+
+**Interpretation.** This proposition is simple, but it is the architectural
+fact that makes CURE a dynamical solver rather than merely a finite-depth
+network. It is also the reason fixed points, depth extrapolation, and
+trajectory diagnostics are meaningful for the shared model.
+
+## 3. Optimization-time fading memory
+
+At each step, CURE locally freezes an affine hidden-state system over the
+optimization-time interval \([t_k,t_k+\Delta_k]\):
 
 \[
 \dot h(t)=A_k h(t)+v_k,
-\qquad
-A_k=-\operatorname{diag}
-\left(a_{\min}+\operatorname{softplus}(a_\theta(u_k))\right).
 \]
 
-The step size is constrained by
+where
 
 \[
-\Delta_k
+A_k
 =
-\Delta_{\min}
-+(\Delta_{\max}-\Delta_{\min})\,
-\sigma(\delta_\theta(u_k)),
+-\operatorname{diag}
+\left(a_{\min}+\operatorname{softplus}(a_\theta(u_k))\right),
+\qquad
+v_k=v_\theta(u_k).
 \]
 
-when a finite \(\Delta_{\max}\) is configured. The implementation uses
+The implemented exact update is
 
 \[
 \bar A_k=\exp(\Delta_k A_k),
@@ -55,16 +163,76 @@ when a finite \(\Delta_{\max}\) is configured. The implementation uses
 \bar b_k=A_k^{-1}(\bar A_k-I),
 \]
 
-and
-
 \[
 h_{k+1}=\bar A_k h_k+\bar b_k v_k.
 \]
 
-This is the exact zero-order-hold solution of the locally frozen affine system,
-not merely a forward-Euler approximation.
+The standard ZOH formula gives the local update. The CURE-specific
+interpretation is that the resulting hidden state is a stable memory over past
+restoration updates.
 
-### Proposition 1: exact local discretization
+### Proposition 2: hidden state is a fading memory over optimization history
+
+Along any CURE trajectory, define
+
+\[
+\Gamma_{K:t}
+=
+\bar A_{K-1}\bar A_{K-2}\cdots \bar A_t,
+\qquad
+\Gamma_{K:K}=I.
+\]
+
+Then
+
+\[
+h_K
+=
+\Gamma_{K:0}h_0
++
+\sum_{t=0}^{K-1}
+\Gamma_{K:t+1}(\bar b_t\odot v_t).
+\]
+
+If \(a_{\min}>0\) and \(\Delta_k\geq \Delta_{\min}>0\), then
+
+\[
+\|\Gamma_{K:t}\|_\infty
+\leq
+q_h^{K-t},
+\qquad
+q_h=\exp(-a_{\min}\Delta_{\min})<1.
+\]
+
+Therefore the influence of an optimization-time input \(v_t\) on \(h_K\)
+decays at least geometrically with the distance \(K-t\), before considering
+additional learned feedback paths through \(x,d,s\).
+
+**Proof.** Recursively expand
+\(h_{k+1}=\bar A_kh_k+\bar b_kv_k\). The product bound follows from
+\(\|\bar A_k\|_\infty\leq q_h\) and submultiplicativity. \(\square\)
+
+**Interpretation.** This is the central state-space role in CURE: \(h_k\) is an
+exponentially stable summary of previous implicit data-consistency fields,
+degradation states, image corrections, and feedback features along solver time.
+A spatial SSM has an analogous memory over token order; CURE moves that memory
+to the restoration trajectory.
+
+## 4. Standard implementation guarantees
+
+This section should be cited as standard control theory. It is useful because
+it explains why the implemented SSM core is stable, but it should not be sold
+as a new theorem.
+
+Relevant background includes zero-order-hold discretization and stability
+preservation for state-space systems, e.g. the
+[UW control lecture notes on ZOH discretization](https://faculty.washington.edu/chx/teaching/me547/1-8_zohSS_slides.pdf)
+and formal treatments of
+[ZOH state-space models](https://academic.oup.com/imamci/article/39/2/708/6574615).
+[Mamba-style selective SSMs](https://arxiv.org/abs/2312.00752) also use this
+exact-discretization backbone.
+
+### Lemma 1: standard ZOH exact discretization
 
 If \(A_k\) and \(v_k\) are constant on
 \([t_k,t_k+\Delta_k]\), then the implemented update equals
@@ -91,33 +259,34 @@ A_k^{-1}(e^{\Delta_kA_k}-I),
 
 which is exactly the implemented formula. \(\square\)
 
-## 3. Guaranteed stability of the hidden subsystem
+### Lemma 2: standard frozen-input hidden-subsystem contraction
 
 Assume
 
 \[
 a_{\min}>0,
 \qquad
-0<\Delta_{\min}\leq\Delta_k\leq\Delta_{\max}.
+0<\Delta_{\min}\leq\Delta_k.
 \]
 
 Define
 
 \[
-q_h=\exp(-a_{\min}\Delta_{\min})<1,
-\qquad
-\beta_h=\min\{\Delta_{\max},a_{\min}^{-1}\}.
+q_h=\exp(-a_{\min}\Delta_{\min})<1.
 \]
 
-All norms in the next theorem are elementwise \(\ell_\infty\) norms.
-
-### Theorem 1: frozen-input contraction and input-to-state stability
-
-For every admissible \(u_k\),
+If a finite \(\Delta_{\max}\) is configured, define
 
 \[
-\|\bar A_k\|_\infty\leq q_h
-\quad\text{and}\quad
+\beta_h=\min\{\Delta_{\max},a_{\min}^{-1}\};
+\]
+
+otherwise use \(\beta_h=a_{\min}^{-1}\). Then for every admissible frozen input
+\(u_k\),
+
+\[
+\|\bar A_k\|_\infty\leq q_h,
+\qquad
 \|\bar b_k\|_\infty\leq\beta_h.
 \]
 
@@ -140,7 +309,7 @@ q_h^K\|h_0\|_\infty
 \sup_{0\leq k<K}\|v_k\|_\infty.
 \]
 
-For two hidden states driven by the same \(u_k\),
+For two hidden states driven by the same frozen input sequence,
 
 \[
 \|h_{k+1}-h'_{k+1}\|_\infty
@@ -148,7 +317,7 @@ For two hidden states driven by the same \(u_k\),
 q_h\|h_k-h'_k\|_\infty.
 \]
 
-**Proof.** Every diagonal entry has the form
+**Proof.** Each diagonal entry satisfies
 
 \[
 \bar A_{k,i}
@@ -166,24 +335,30 @@ Moreover,
 \frac{1-\exp(-\Delta_{k,i}a_{k,i})}{a_{k,i}}
 \leq
 \min\{\Delta_{k,i},a_{k,i}^{-1}\}
-\leq\beta_h,
+\leq
+\beta_h.
 \]
 
-where \(1-e^{-r}\leq r\) is used for the first bound. The one-step inequality
-follows by the triangle inequality. Recursively expanding it gives the
-geometric-series bound. When the input is shared, the affine input terms cancel,
-leaving only \(\bar A_k(h_k-h'_k)\). \(\square\)
+The one-step inequality follows by the triangle inequality; recursive expansion
+gives the geometric-series bound. For two states with the same frozen input,
+the affine input terms cancel. \(\square\)
 
-### What Theorem 1 does not prove
+**Limitation.** Lemma 2 controls only the frozen hidden subsystem. It does not
+prove contraction of the full CURE transition, because \(u_k\) depends on
+\(x_k,d_k,s_k\), and those blocks feed back into \(h_k\).
 
-The input \(u_k\) depends on \(x_k,d_k,s_k\), and these variables depend on
-\(h_k\). Therefore \(q_h<1\) alone does **not** prove contraction of the full
-CURE transition. The remaining feedback loop must satisfy a coupling or
-small-gain condition.
+## 5. Full-system convergence certificate
 
-## 4. Full coupled-system convergence
+The full system is a four-block nonlinear feedback loop. A rigorous global
+convergence statement needs a bound on the entire transition \(T_\theta\), not
+only on the diagonal hidden SSM.
 
-For two states \(z,z'\), define the vector of block distances
+The following certificate is deliberately presented as a standard
+small-gain/DEQ-style sufficient condition. It is closely related to the
+toolchain used in Deep Equilibrium Models, Multiscale DEQs, Lipschitz
+Multiscale DEQs, CerDEQ, and monotone/Lipschitz DEQ analyses.
+
+For two states \(z,z'\), define block distances
 
 \[
 r(z,z')
@@ -196,13 +371,12 @@ r(z,z')
 \end{bmatrix}.
 \]
 
-The norms may be scaled to account for the different channel counts and units
-of the four blocks.
+The norms may be scaled to account for different units and channel counts.
 
 ### Assumption A: block gain bound
 
-There exists a nonnegative matrix \(M\in\mathbb{R}_+^{4\times4}\) such that,
-for fixed observation \(y\),
+For fixed observation \(y\), there exists a nonnegative matrix
+\(M\in\mathbb R_+^{4\times4}\) such that
 
 \[
 r(T_\theta(z;y),T_\theta(z';y))
@@ -213,12 +387,13 @@ M r(z,z')
 for all states in a closed invariant domain \(\mathcal Z\). Assume
 \(\mathcal Z\) is complete under the corresponding product norm.
 
-Each entry \(M_{ij}\) bounds how perturbations in input state block \(j\)
-affect output state block \(i\). The hidden self-gain satisfies
-\(M_{hh}\leq q_h\) before accounting for paths that leave \(h\) and return
-through the learned feedback modules.
+The entry \(M_{ij}\) bounds how perturbations in input block \(j\) affect output
+block \(i\). Lemma 2 gives an architectural contribution to the hidden
+self-gain \(M_{hh}\), but the learned paths through
+\(\mathcal G_\theta,\mathcal R_\theta\), the prior, degradation update, and SAM
+feedback must also be controlled.
 
-### Theorem 2: small-gain fixed-point convergence
+### Theorem 1: small-gain fixed-point certificate
 
 Under Assumption A, if
 
@@ -227,13 +402,21 @@ Under Assumption A, if
 \]
 
 then \(T_\theta(\cdot;y)\) has a unique fixed point \(z^\star(y)\) in
-\(\mathcal Z\). There are positive block weights \(w\) and a number \(q<1\)
+\(\mathcal Z\). There exist positive block weights \(w\) and a number \(q<1\)
 such that
 
 \[
 \|T_\theta(z;y)-T_\theta(z';y)\|_w
 \leq
-q\|z-z'\|_w.
+q\|z-z'\|_w,
+\]
+
+where
+
+\[
+\|z-z'\|_w
+=
+\max_i \frac{r_i(z,z')}{w_i}.
 \]
 
 Thus
@@ -244,7 +427,7 @@ Thus
 q^K\|z_0-z^\star(y)\|_w,
 \]
 
-and the computable a-posteriori estimate
+and the a-posteriori estimate
 
 \[
 \|z_K-z^\star(y)\|_w
@@ -255,32 +438,36 @@ and the computable a-posteriori estimate
 also holds.
 
 **Proof.** Choose any \(q\in(\rho(M),1)\). Since
-\(\rho(M/q)<1\), the Neumann series for \((I-M/q)^{-1}\) is nonnegative.
-Let
+\(\rho(M/q)<1\), the Neumann series for \((I-M/q)^{-1}\) is nonnegative. Let
 
 \[
 w=(I-M/q)^{-1}\mathbf 1>0.
 \]
 
-Then \(Mw=q(w-\mathbf 1)\prec qw\). Define
+Then
 
 \[
-\|z-z'\|_w=\max_i\frac{r_i(z,z')}{w_i}.
+Mw=q(w-\mathbf 1)\prec qw.
 \]
 
-The block inequality and \(Mw\prec qw\) imply that \(T_\theta\) is a
-contraction in this weighted maximum norm. The fixed-point statement and
-geometric bound follow from the Banach fixed-point theorem. Summing the
-geometric distances between consecutive iterates yields the a-posteriori
-bound. \(\square\)
+The block inequality and \(Mw\prec qw\) imply contraction in the weighted
+maximum norm. The fixed-point result and geometric convergence follow from the
+Banach fixed-point theorem. The a-posteriori estimate follows by summing the
+geometric tail of consecutive iterate differences. \(\square\)
 
-### Corollary 2.1: stability to observation perturbations
+**Positioning.** The proof technique is not new. Its purpose here is to make
+the shared optimization-time transition mathematically auditable: if the learned
+cross-block gains can be bounded so that \(\rho(M)<1\), then the shared CURE
+solver has a well-defined equilibrium restoration map.
+
+### Corollary 1.1: stability to observation perturbations
 
 Suppose, in addition, that a nonnegative vector \(c\) satisfies
 
 \[
 r(T_\theta(z;y),T_\theta(z;y'))
-\preceq c\|y-y'\|_y.
+\preceq
+c\|y-y'\|_y.
 \]
 
 Then
@@ -306,63 +493,101 @@ move the \(M\)-term to the left, and use the nonnegative Neumann series
 \((I-M)^{-1}=\sum_{j=0}^{\infty}M^j\). The finite-depth result follows by
 induction. \(\square\)
 
-## 5. Relation between assumptions and code
+## 6. What is new versus what is inherited
+
+The clean claim boundary should be:
+
+| Component | Status | How to phrase it |
+|---|---|---|
+| ZOH discretization | Standard control result | "We use the exact ZOH discretization of the locally frozen affine SSM." |
+| Hidden contraction \(q_h<1\) | Standard spectral-mapping / negative-diagonal stability | "The parameterization gives a guaranteed stable hidden subsystem." |
+| Small-gain matrix and weighted max norm | Standard fixed-point / DEQ certificate | "This gives a sufficient certificate for full-system convergence." |
+| Shared transition \(T_\theta\) over \((x,h,d,s)\) | CURE modeling contribution | "The restoration process is a time-homogeneous optimization-time dynamical system." |
+| Persistent SSM state \(h_k\) over solver iterations | CURE architectural contribution | "The SSM is a fading memory over optimization history, not a spatial pixel scan." |
+| Depth extrapolation \(T_\theta^K\) | Consequence of sharing | "Inference at arbitrary depth is defined by repeated application of the same learned solver." |
+
+The theory section should lead with the last three rows. The first three rows
+support the construction but should be cited as known tools.
+
+## 7. Relation between assumptions and code
 
 The shared configuration provides the following constructive properties:
 
 1. `shared_stage=true` defines one transition \(T_\theta\), so arbitrary
    inference depth is well-defined.
-2. `ssm_min_decay_rate` and `ssm_delta_min` give the strict hidden-state bound
-   \(q_h<1\).
-3. `ssm_delta_max` bounds the local integration interval and the input gain
-   \(\bar b_k\).
-4. `ssm_readout_bound` bounds the dynamic \(C_k,D_k\) multipliers.
-5. `degrad_update_max_step` bounds each degradation-state increment.
-6. `sam_image_delta_bound` and `sam_image_step_size` bound each image
+2. `transition_state` applies that same transition to the explicit recurrent
+   state \((x,h,d,s)\), where \(s\) is `sam_feedback`.
+3. `ssm_min_decay_rate` and `ssm_delta_min` give the strict hidden-state bound
+   \(q_h<1\) when both are positive.
+4. `ssm_delta_max` bounds the local integration interval and tightens the input
+   gain bound for \(\bar b_k\).
+5. `ssm_readout_bound` bounds the dynamic \(C_k,D_k\) readout multipliers.
+6. `degrad_update_max_step` bounds each degradation-state increment.
+7. `sam_image_delta_bound` and `sam_image_step_size` bound each image
    increment.
-7. The U-Net prior already bounds its residual branch with
+8. The U-Net prior bounds its residual branch through
    `unet_prior_max_scale` and `unet_prior_delta_bound`.
 
 These constraints make Assumption A more plausible and prevent individual
-state increments from becoming unbounded. They do not automatically certify
+state increments from becoming unbounded. They do not by themselves certify
 \(\rho(M)<1\), because the convolutional feature encoders, implicit
-consistency field, U-Net, and SAM feedback head still have learned cross-state
-gains.
+consistency field, U-Net prior, degradation update, and SAM feedback head still
+have learned cross-state gains.
 
-A fully certified version can be obtained by applying spectral normalization
-or explicit operator-norm constraints to those modules, composing their
-Lipschitz bounds into \(M\), and enforcing either \(\rho(M)<1\) or the more
-tractable weighted row inequalities
+A fully certified version would apply spectral normalization or explicit
+operator-norm constraints to those learned modules, compose their Lipschitz
+bounds into \(M\), and enforce either
+
+\[
+\rho(M)<1
+\]
+
+or the tractable weighted row inequalities
 
 \[
 Mw\preceq q w,\qquad q<1.
 \]
 
-The current implementation deliberately separates:
+The current implementation separates:
 
-- a guaranteed theorem for the exponential hidden subsystem;
-- a rigorous sufficient theorem for the complete coupled system;
-- empirical diagnostics for whether a trained checkpoint appears to satisfy
-  the complete-system condition locally.
+- an optimization-time shared-transition formulation, which is the modeling
+  contribution;
+- standard hidden-subsystem guarantees from exact exponential discretization;
+- a standard sufficient full-system fixed-point certificate;
+- empirical diagnostics for whether a trained checkpoint appears locally
+  contractive.
 
 An empirical directional gain below one is evidence, not a proof of a global
 Lipschitz bound.
 
-## 6. Validation protocol
+## 8. Validation protocol
 
-Use the following minimum comparison matrix:
+The experiments should validate the modeling claim, not merely the standard
+lemmas.
 
 | Run | Configuration | Purpose |
 |---|---|---|
-| Unshared | `configs/derain_cure.json` | Existing finite-depth reference |
-| Shared/free | `configs/derain_cure_shared_unconstrained.json` | Isolate stage sharing |
-| Shared/stable | `configs/derain_cure_shared.json` | Test the stability parameterization |
-| Shared/stable H | `configs/derain_cure_shared_rain100h.json` | Repeat the main conclusion under heavy rain |
+| Unshared | `configs/derain_cure.json` | Finite-depth unfolded reference |
+| Shared/free | `configs/derain_cure_shared_unconstrained.json` | Isolate parameter sharing without stability floors |
+| Shared/stable | `configs/derain_cure_shared.json` | Test the optimization-time stable SSM parameterization |
+| Shared/stable H | `configs/derain_cure_shared_rain100h.json` | Repeat under heavy rain |
 
-The first three runs use the same width, nominal six-step compute, prior, loss,
-and Rain100L data protocol. The unshared model has more parameters by design;
-parameter count and wall-clock inference time should therefore be reported
-alongside PSNR and SSIM.
+The key publication-facing hypotheses are:
+
+1. **Depth extrapolation:** the shared model can be evaluated at
+   \(K> K_{\mathrm{train}}\), while the unshared model has no parameter-free
+   extension.
+2. **Optimization-time stability:** measured \(\max \bar A_k\) remains below
+   \(q_h=\exp(-a_{\min}\Delta_{\min})\).
+3. **Fading-memory behavior:** perturbations to earlier hidden states have
+   decreasing influence at later optimization steps.
+4. **Anytime behavior:** the relative step residual
+   \(\|x_{k+1}-x_k\|/\|x_k\|\) decreases or remains bounded beyond training
+   depth.
+5. **Local gain diagnostic:** the stable shared model has lower observed
+   block-gain spectral radius than the unconstrained shared control.
+6. **Restoration quality:** PSNR/SSIM do not collapse when running beyond the
+   training depth.
 
 Train the stable shared model:
 
@@ -376,8 +601,8 @@ Train the shared but unconstrained control:
 python train.py --config configs/derain_cure_shared_unconstrained.json
 ```
 
-Evaluate depths beyond the training depth, input perturbations, the observed
-SSM decay, and a directional \(4\times4\) small-gain matrix:
+Evaluate depths beyond the training depth, input perturbations, observed SSM
+decay, and a directional \(4\times4\) small-gain matrix:
 
 ```bash
 python validate_dynamics.py \
@@ -386,18 +611,11 @@ python validate_dynamics.py \
   --perturbations 0.001,0.003,0.01
 ```
 
-The primary hypotheses are:
-
-1. The measured maximum \(\bar A_k\) never exceeds the theoretical
-   \(q_h=\exp(-a_{\min}\Delta_{\min})\).
-2. The relative step residual
-   \(\|x_{k+1}-x_k\|/\|x_k\|\) decreases or remains bounded beyond the training
-   depth.
-3. PSNR does not collapse immediately for \(K>6\).
-4. Output perturbation grows approximately linearly with small input
-   perturbations.
-5. The stable model has lower observed gain and better depth extrapolation than
-   the unconstrained shared control.
+The script estimates the small-gain matrix using random directional finite
+differences at the initial state, the last nominal training-depth transition,
+and extrapolated transitions. This matrix must be described as an empirical
+local diagnostic. It is not a certified upper bound because random directions
+need not recover the worst-case operator norm.
 
 The supplied dataset configuration still uses the repository's deterministic
 random \(75/15/10\) split. These experiments are appropriate for internal
@@ -405,29 +623,67 @@ mechanism validation. Publication-facing restoration tables must additionally
 use the official Rain100L/Rain100H train/test protocol and must not compare
 numbers across incompatible splits.
 
-The script estimates the small-gain matrix using random directional finite
-differences at the initial state, the last nominal training-depth transition,
-and the last requested extrapolation transition. It reports the spectral radius
-of the elementwise maximum over states, samples, and probes. This matrix must be
-described as an empirical local diagnostic. It is not a certified upper bound
-because random directions need not recover the worst-case operator norm.
+## 9. Position relative to prior work
 
-## 7. Position relative to prior work
+### Algorithm unrolling
 
-- [Momentum-Net: Fast and convergent iterative neural network for inverse
-  problems](https://arxiv.org/abs/1907.11818) studies convergence of iterative
-  neural reconstruction under asymptotic conditions.
-- [Deep, convergent, unrolled half-quadratic splitting for image
-  deconvolution](https://arxiv.org/abs/2402.12872) shows how stage-dependent
-  learned parameters can otherwise destroy the convergence inherited from an
-  optimizer.
-- [Stability Bounds for the Unfolded Forward-Backward
-  Algorithm](https://arxiv.org/abs/2412.17888) analyzes robustness of an
-  unfolded inverse map to observation perturbations.
-- [A statistical perspective on algorithm unrolling models for inverse
-  problems](https://arxiv.org/abs/2311.06395) relates useful unfolding depth to
-  sample size and the convergence rate of the underlying algorithm.
+[Momentum-Net](https://arxiv.org/abs/1907.11818),
+[convergent unrolled HQS](https://arxiv.org/abs/2402.12872),
+[unfolded forward-backward stability bounds](https://arxiv.org/abs/2412.17888),
+and
+[statistical analyses of unrolling](https://arxiv.org/abs/2311.06395) study
+when learned iterative networks preserve convergence or robustness properties
+of optimization algorithms. These works are relevant because CURE is also an
+iterative restoration model. The distinction is that CURE places a selective
+exponential SSM inside the optimization-time state transition and shares that
+transition across steps.
 
-The intended distinction of shared-stage CURE is that the SSM itself models the
-optimization-time state transition. It is not inserted as a spatial image scan
-inside an otherwise conventional unfolding stage.
+### DEQ and fixed-point networks
+
+[Deep Equilibrium Models](https://arxiv.org/abs/1911.07880) and
+[Multiscale DEQs](https://arxiv.org/abs/2006.08656) already frame repeated
+neural updates as implicit fixed-point systems.
+[Lipschitz Multiscale DEQ](https://arxiv.org/abs/2602.03297),
+[CerDEQ](https://proceedings.mlr.press/v162/li22t/li22t.pdf), and
+[monotone/Lipschitz DEQ analyses](https://openreview.net/forum?id=VcB4QkSfyO)
+already use small-gain or spectral-norm-style contraction certificates. CURE
+should therefore not claim novelty for the small-gain proof. The difference to
+emphasize is the architecture being certified: a restoration solver whose SSM
+state is a persistent optimization-time memory coupled to image, degradation,
+and SAM feedback states.
+
+### SSM / Mamba for image restoration
+
+[A Simple Baseline for Image Restoration with State-Space Model](https://www.ecva.net/papers/eccv_2024/papers_ECCV/papers/02740.pdf),
+[MaIR](https://openaccess.thecvf.com/content/CVPR2025/papers/Li_MaIR_A_Locality-_and_Continuity-Preserving_Mamba_for_Image_Restoration_CVPR_2025_paper.pdf),
+and related SSM-for-restoration models use state-space layers as spatial or
+token-sequence feature mixers. They improve long-range image modeling, but
+their SSM recurrence is over image order. CURE instead uses the SSM recurrence
+over the sequence of restoration updates:
+
+\[
+(x_0,h_0,d_0,s_0)
+\rightarrow
+(x_1,h_1,d_1,s_1)
+\rightarrow
+\cdots
+\rightarrow
+(x_K,h_K,d_K,s_K).
+\]
+
+This axis shift is the central theoretical distinction. The SSM no longer says
+"scan the pixels"; it says "evolve the solver state."
+
+## 10. Suggested paper wording
+
+A concise contribution statement could be:
+
+> We propose an optimization-time state-space unfolding framework for
+> all-in-one image restoration. Unlike SSM-based restoration backbones that use
+> state-space layers as spatial token mixers, CURE treats the SSM state as a
+> persistent hidden state of the restoration trajectory. By sharing the same
+> transition across unfolding steps, CURE defines a time-homogeneous controlled
+> dynamical system \(z_{k+1}=T_\theta(z_k;y)\), enabling depth extrapolation,
+> fixed-point interpretation, and trajectory-level stability diagnostics. The
+> exact ZOH discretization and small-gain analysis are standard tools used to
+> audit this optimization-time transition, not the claimed mathematical novelty.
