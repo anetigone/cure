@@ -202,6 +202,17 @@ The hidden state \(h_k\) stores the evolving restoration trajectory, including
 the image estimate, data-consistency field, prior correction, and degradation
 state.
 
+In the shared-stage version, the recurrent optimization-time state is written
+as
+
+\[
+z_k=(x_k,h_k,d_k,s_k),
+\]
+
+where \(s_k\) is the SAM feedback feature passed from one restoration step to
+the next. This feedback is part of the solver state; it is not merely a
+within-stage feature.
+
 ---
 
 ## Exponential State-Space Update
@@ -224,7 +235,8 @@ u_k =
 \mathcal{F}_x(x_k),
 \mathcal{F}_y(y),
 \mathcal{F}_g(g_k),
-d_k
+d_k,
+\mathcal{F}_s(s_k)
 \right).
 \]
 
@@ -290,6 +302,12 @@ x_k
 \]
 
 \[
+s_{k+1}
+=
+\mathcal{S}_{\theta}(C_kh_{k+1},D_ku_k,d_k),
+\]
+
+\[
 d_{k+1}
 =
 d_k
@@ -312,7 +330,9 @@ x_0=y,
 \qquad
 d_0=\mathcal{E}_{\phi}(y),
 \qquad
-h_0=\mathcal{H}_{\phi}(y).
+h_0=\mathcal{H}_{\phi}(y),
+\qquad
+s_0=0.
 \]
 
 For \(k=0,\ldots,K-1\):
@@ -330,7 +350,8 @@ u_k =
 \mathcal{F}_x(x_k),
 \mathcal{F}_y(y),
 \mathcal{F}_g(g_k),
-d_k
+d_k,
+\mathcal{F}_s(s_k)
 \right),
 \]
 
@@ -354,6 +375,12 @@ x_{k+1}
 x_k
 +
 \mathcal{O}_{\theta}(C_kh_{k+1},D_ku_k),
+\]
+
+\[
+s_{k+1}
+=
+\mathcal{S}_{\theta}(C_kh_{k+1},D_ku_k,d_k),
 \]
 
 \[
@@ -505,6 +532,41 @@ operator with an implicit degradation-conditioned data-consistency field, and
 implements the dynamics using a closed-form exponential SSM update.
 
 The key novelty is that the SSM block is not merely inserted as a visual
-backbone. It is the exponential discretization of an optimization-inspired
-restoration dynamics whose data-consistency direction is generated from a
-continuous degradation state and optional physical residual priors.
+backbone. In the shared-stage theory, it is placed on the optimization-time
+axis and reused as the state transition of the restoration solver. The closed
+form exponential update is the stable implementation of this dynamics, while
+the data-consistency direction is generated from a continuous degradation state
+and optional physical residual priors.
+
+---
+
+## Shared-Stage Theoretical Variant
+
+For optimization-time analysis, the same `UnfoldingStep` can be shared across
+all stages. The actual recurrent state is
+
+\[
+z_k=(x_k,h_k,d_k,s_k),
+\]
+
+where \(s_k\) is the SAM feedback passed to the next stage. The shared model
+therefore applies one controlled nonlinear transition repeatedly:
+
+\[
+z_{k+1}=T_\theta(z_k;y).
+\]
+
+Positive floors on the SSM decay rate and time step give a uniform
+frozen-input hidden-state contraction
+
+\[
+q_h=\exp(-a_{\min}\Delta_{\min})<1.
+\]
+
+This hidden-state result does not by itself imply convergence of the complete
+CNN--SSM feedback system. A sufficient full-system condition is a nonnegative
+block gain matrix \(M\) satisfying \(\rho(M)<1\). Under that condition, the
+shared transition has a unique fixed point, converges geometrically, and is
+stable to observation perturbations. The full statements, proofs, precise
+assumptions, and validation protocol are provided in
+`docs/shared_stage_theory.md`.

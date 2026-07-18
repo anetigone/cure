@@ -1,0 +1,83 @@
+{
+  "seed": 42,
+  "device": "auto",
+  "output_dir": "runs/cure_shared_rain100h",
+  "data": {
+    "root": "data/Rain100H",
+    "lq_dir": "lq",
+    "hq_dir": "hq",
+    "split": [0.75, 0.15, 0.10],
+    "crop_size": 256,
+    "num_workers": 0,
+    "pin_memory": true
+  },
+  "model": {
+    "name": "cure",
+    "args": {
+      "stages": 6,
+      "shared_stage": true,
+      "image_channels": 3,
+      "d_dim": 16,
+      "feat_dim": 32,
+      "h_dim": 64,
+      "ssm_min_decay_rate": 0.25,
+      "ssm_delta_min": 0.1,
+      "ssm_delta_max": 1.0,
+      "ssm_readout_bound": 2.0,
+      "feature_block_type": "hinca",
+      "dc_field_type": "implicit",
+      "implicit_field_hidden_dim": 32,
+      "implicit_field_kernel_size": 3,
+      "implicit_field_init_scale": 0.1,
+      "degrad_update_max_step": 0.15,
+      "sam_image_step_size": 0.5,
+      "sam_image_delta_bound": 1.0,
+      "unet_prior_depth": 2,
+      "unet_prior_init_scale": 0.1,
+      "unet_prior_max_scale": 0.2,
+      "unet_prior_delta_bound": 1.0,
+      "unet_prior_block_type": "hinca",
+      "unet_prior_condition_type": "sft",
+      "unet_prior_sft_hidden_dim": 32,
+      "unet_prior_sft_init_scale": 0.1,
+      "return_dict": true
+    }
+  },
+  "loss": {
+    "name": "continuous_unfolding",
+    "args": {
+      "lambda_step": 0.01,
+      "lambda_dc_field": 0.0,
+      "lambda_stage_rec": 0.0,
+      "rec": {
+        "name": "charbonnier",
+        "args": {
+          "eps": 0.001
+        }
+      }
+    }
+  },
+  "optimizer": {
+    "name": "adamw",
+    "args": {
+      "lr": 0.0002,
+      "weight_decay": 0.0,
+      "betas": [0.9, 0.999]
+    }
+  },
+  "scheduler": {
+    "name": "cosine",
+    "args": {
+      "T_max": 100,
+      "eta_min": 0.000001
+    }
+  },
+  "train": {
+    "epochs": 100,
+    "batch_size": 2,
+    "amp": true,
+    "grad_clip_norm": 1.0,
+    "pad_multiple": 8,
+    "log_interval": 20
+  }
+}
