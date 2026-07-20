@@ -348,6 +348,48 @@ Expected interpretation:
 
 ## 3. Recommended Experiment Groups
 
+## Unified Diagnostic Script
+
+The theorem-level diagnostics are implemented in `validate_theory.py`. Run it
+with the same Python environment used for training.
+
+Stable shared model:
+
+```bash
+python validate_theory.py \
+  --checkpoint runs/cure_shared_rain100l/best.pt \
+  --steps 0,1,2,4,6,8,12,16 \
+  --max-samples 10 \
+  --gain-samples 8 \
+  --gain-probes 4 \
+  --history-samples 8 \
+  --output runs/cure_shared_rain100l/theory_test.json
+```
+
+Unconstrained shared control:
+
+```bash
+python validate_theory.py \
+  --checkpoint runs/cure_shared_unconstrained_rain100l/best.pt \
+  --steps 0,1,2,4,6,8,12,16 \
+  --max-samples 10 \
+  --gain-samples 8 \
+  --gain-probes 4 \
+  --history-samples 8 \
+  --output runs/cure_shared_unconstrained_rain100l/theory_test.json
+```
+
+The script reports both the original directional state-gain matrix and an
+increment-gain matrix over
+
+\[
+(\Delta x,\Delta h,\Delta d,\Delta s).
+\]
+
+The increment matrix is useful because the full state map contains identity-like
+additive paths \(x_{k+1}=x_k+\Delta x_k\) and \(d_{k+1}=d_k+\Delta d_k\), which
+make the state-gain spectral radius naturally hover near one.
+
 ## Group A: Core Shared-Stage Dynamics
 
 Run on Rain100L shared/stable.
