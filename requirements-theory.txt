@@ -1,0 +1,7 @@
+# Standalone dependencies for the synthetic certificate/shield experiments.
+# The restoration training stack remains in requirements.txt.
+numpy>=2.0
+scipy>=1.13
+matplotlib>=3.8
+sympy>=1.13
+pytest>=8.0
